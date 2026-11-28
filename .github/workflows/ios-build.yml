@@ -50,13 +50,23 @@ jobs:
       - name: Install CocoaPods
         run: |
           set -o pipefail
-          # `pod install --repo-update` clones the whole CocoaPods/Specs git repo
-          # (~3 GB) and routinely dies in CI with a truncated packfile. The CDN
-          # spec repo is the supported CI path and takes seconds.
           export COCOAPODS_DISABLE_STATS=1
-          pod repo add-cdn trunk https://cdn.cocoapods.org/ >/dev/null 2>&1 || true
+          echo "ruby: $(ruby -v)"
+          echo "pod:  $(pod --version)"
+          echo "xcode: $(xcodebuild -version | head -1)"
+          pod repo add-cdn trunk https://cdn.cocoapods.org/ || true
+          pod repo list
           cd ios
-          pod install
+          pod install 2>&1 | tee "$RUNNER_TEMP/pod-install.log"
+      - name: Upload CocoaPods diagnostics
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pod-install-log-sim
+          path: ${{ runner.temp }}/pod-install.log
+          if-no-files-found: ignore
+          retention-days: 5
+
       - name: Build for simulator (no signing)
         run: |
           set -o pipefail
@@ -98,13 +108,23 @@ jobs:
       - name: Install CocoaPods
         run: |
           set -o pipefail
-          # `pod install --repo-update` clones the whole CocoaPods/Specs git repo
-          # (~3 GB) and routinely dies in CI with a truncated packfile. The CDN
-          # spec repo is the supported CI path and takes seconds.
           export COCOAPODS_DISABLE_STATS=1
-          pod repo add-cdn trunk https://cdn.cocoapods.org/ >/dev/null 2>&1 || true
+          echo "ruby: $(ruby -v)"
+          echo "pod:  $(pod --version)"
+          echo "xcode: $(xcodebuild -version | head -1)"
+          pod repo add-cdn trunk https://cdn.cocoapods.org/ || true
+          pod repo list
           cd ios
-          pod install
+          pod install 2>&1 | tee "$RUNNER_TEMP/pod-install.log"
+      - name: Upload CocoaPods diagnostics
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pod-install-log-ipa
+          path: ${{ runner.temp }}/pod-install.log
+          if-no-files-found: ignore
+          retention-days: 5
+
       - name: Archive without signing
         run: |
           set -o pipefail
