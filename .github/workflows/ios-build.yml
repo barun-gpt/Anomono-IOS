@@ -243,17 +243,20 @@ jobs:
         run: |
           PKG=node_modules/expo-modules-jsi/apple
           cd "$PKG"
-          env -i PATH="$PATH" HOME="$HOME" PODS_ROOT="$PWD/../../ios/Pods" RN_ROOT="$GITHUB_WORKSPACE/node_modules/react-native" \
+          env -i PATH="$PATH" HOME="$HOME" PODS_ROOT="$GITHUB_WORKSPACE/ios/Pods" RN_ROOT="$GITHUB_WORKSPACE/node_modules/react-native" \
             xcodebuild build -scheme ExpoModulesJSI -sdk iphoneos -destination "generic/platform=iOS" \
               -derivedDataPath /tmp/dd -configuration Release -quiet \
               -disableAutomaticPackageResolution -skipPackagePluginValidation -skipMacroValidation \
               > "$RUNNER_TEMP/nested.log" 2>&1 || {
-            echo "::error title=probe::nested xcodebuild failed (this is the ExpoModulesJSI phase)"
-            for l in $(grep -n -A3 "Could not resolve" "$RUNNER_TEMP/nested.log" | cut -d: -f2- | head -n 8 | tr '\n' '|' | tr '|' '\n'); do
-              echo "::error title=nested:${{ matrix.label }}::$l"
-            done
-            echo "--- full context ---"
-            sed -n "$(( $(grep -n 'Could not resolve' "$RUNNER_TEMP/nested.log" | head -1 | cut -d: -f1) - 3 )),+12p" "$RUNNER_TEMP/nested.log" | head -n 16
+            # Emit the error region base64-encoded: annotations mangle spaces,
+            # and the reason SPM prints is exactly what is needed here.
+            REGION=$(grep -n -m1 "Could not resolve" "$RUNNER_TEMP/nested.log" | cut -d: -f1)
+            if [ -n "$REGION" ]; then
+              sed -n "$((REGION>4?REGION-4:1)),$((REGION+22))p" "$RUNNER_TEMP/nested.log" | base64 -w 0 > "$RUNNER_TEMP/region.b64"
+            else
+              tail -n 40 "$RUNNER_TEMP/nested.log" | base64 -w 0 > "$RUNNER_TEMP/region.b64"
+            fi
+            echo "::error title=spm-region-b64::$(cat "$RUNNER_TEMP/region.b64")"
             exit 1; }
           echo "::notice title=probe::nested xcodebuild OK (${{ matrix.label }})"
       - name: resolve SPM only
