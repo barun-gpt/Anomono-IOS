@@ -3,7 +3,6 @@ import { FlatList, Text, View } from 'react-native';
 import { StackHeader } from '../components/Header';
 import { SelectionBar } from '../components/SelectionBar';
 import { EmptyState, OptionRow, Pill, SongRow } from '../components/ui';
-import { getSong } from '../lib/catalog';
 import { bytesLabel } from '../lib/format';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
@@ -12,7 +11,13 @@ import type { Song } from '../lib/types';
 export function DownloadsScreen() {
   const { theme } = useTheme();
   const player = usePlayer();
-  const songs = player.downloads.map(getSong).filter((s): s is Song => !!s);
+  // Resolve against the full library, not just the online catalog: imported
+  // songs that were "downloaded" used to disappear from this screen because
+  // getSong() does not know about imported ids.
+  const byId = new Map(player.allSongs.map((s) => [s.id, s]));
+  const songs = player.downloads
+    .map((id) => byId.get(id))
+    .filter((s): s is Song => !!s);
   const pending = Object.entries(player.inProgress);
   const failed = Object.values(player.downloadMeta).filter((d) => d.status === 'failed');
   const bytes = songs.reduce((sum, s) => sum + (player.downloadMeta[s.id]?.bytes ?? 0), 0);
@@ -54,7 +59,7 @@ export function DownloadsScreen() {
               </OptionRow>
             </View>
             {pending.map(([id, p]) => {
-              const song = getSong(id);
+              const song = byId.get(id);
               return (
                 <View key={id} style={{ marginTop: 12 }}>
                   <Text style={{ color: theme.text, fontFamily: font.medium }}>{song?.title ?? 'Song'}</Text>
@@ -65,7 +70,7 @@ export function DownloadsScreen() {
               );
             })}
             {failed.map((entry) => {
-              const song = getSong(entry.id);
+              const song = byId.get(entry.id);
               return (
                 <View key={entry.id} style={{ marginTop: 12 }}>
                   <Text style={{ color: theme.danger, fontFamily: font.medium }}>{song?.title ?? 'Song'} failed to download</Text>

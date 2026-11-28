@@ -282,10 +282,45 @@ Every file and line was reviewed. The following were real defects:
     Every native module is now pinned to the version Expo SDK 57 ships with
     (`reanimated 4.5.1`, `worklets 0.10.1`).
 
+53. **Imported songs played demo audio under their own name.** Two separate
+    bugs stacked into the worst possible symptom. `loadQueue` called
+    `setPlayerSource(0)`, so tapping any row of a list loaded and played the
+    *first* track of that list — the header showed the song you tapped while a
+    different one was audible. And `AudioEngine.toNativeSource` silently
+    substituted `LOOPS[0]` for any uri it did not recognise, so an imported
+    file's `file://` path fell through to bundled demo audio. The engine now
+    returns `null` for an unplayable source and reports it (never substitutes),
+    and `asset:<n>` addressing keeps the demo loops reachable only for the
+    Online catalog. `scripts/e2e-imported.mjs` locks both in.
+54. **The demo library appeared in Tracks.** The library was `LOCAL_SONGS`
+    (the bundled catalog) filtered by a fake `syncedIds` list, so 32 demo songs
+    sat beside real imports with no way to tell them apart. The demo catalog
+    and its playlists are deleted; the local library is now exactly the files
+    the user imported. The five `s-*` demo playlists and the `s-badguy`
+    artwork fallbacks went with it.
+55. **"Sync" never touched the device.** `startSync` walked a hardcoded
+    Music/Chrome/WhatsApp list, slept 220 ms per "folder", and added demo songs
+    — it could not have found a user's file. It now uses
+    `Directory.pickDirectoryAsync` (a real iOS security-scoped folder grant),
+    walks the tree recursively with `Directory.list()`, skips already-imported
+    files by fingerprint, and copies each song into the sandbox so it plays
+    after a relaunch. Auto-sync re-runs it on every launch.
+56. **Multi-select could not select everything or exit.** The bar only offered
+    per-row deselection and a "Done" pill; there was no select-all, no explicit
+    ✕, and only three inline actions. It now has select-all/deselect-all, a ✕
+    that exits selection, and a ⋯ sheet with favourite, playlist, download,
+    queue and delete (with confirmation).
+
 ## Features added
 
 - **Real playback engine** (play/pause/seek/±15 s/speed/volume) with
   background audio, lock-screen metadata and interruption handling.
+- **Device folder sync.** Grant a folder through the iOS picker; Anomono walks it
+  recursively (subfolders included), imports every audio file, and re-scans on
+  launch. Individual files can still be hand-picked.
+- **Multi-select with a full action sheet.** Long-press a row, select all, then
+  favourite / add to playlist / download / queue / delete. The ⋯ sheet is also on
+  every row.
 - **Import local music** from the Files app / iCloud / Chrome downloads
   (`expo-document-picker` + `expo-file-system`), persisted in the sandbox.
 - **Real downloads** with progress, failure reporting, removal and byte sizes.

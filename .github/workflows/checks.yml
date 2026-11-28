@@ -38,6 +38,9 @@ jobs:
       - name: UI interaction test
         run: node scripts/e2e-web.mjs
 
+      - name: Imported-track playback regression test
+        run: node scripts/e2e-imported.mjs
+
       - name: Generate native iOS project (no signing needed)
         run: npx expo prebuild --platform ios --no-install
 

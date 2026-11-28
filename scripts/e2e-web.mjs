@@ -87,6 +87,51 @@ window.FontFace = class {
   }
 };
 
+/**
+ * Seed three imported tracks. This suite used to rely on the bundled demo
+ * catalog to have any songs at all; the demo library is gone now, so playback
+ * is exercised against real (seeded) imported entries instead.
+ */
+const SEED = [
+  { id: 'imp-seed-0', title: 'Alpha Take', artist: 'Me', at: 3 },
+  { id: 'imp-seed-1', title: 'Bravo Take', artist: 'Me', at: 2 },
+  { id: 'imp-seed-2', title: 'Charlie Take', artist: 'Me', at: 1 },
+];
+window.localStorage.setItem(
+  'arco.player.v2',
+  JSON.stringify({
+    favourites: [],
+    downloads: [],
+    downloadMeta: [],
+    imported: SEED.map((t) => ({
+      id: t.id,
+      title: t.title,
+      artist: t.artist,
+      album: 'Seeded',
+      duration: 210,
+      uri: `file:///docs/imports/${t.id}.wav`,
+      bytes: 1024,
+      at: t.at,
+      fingerprint: `file:///docs/imports/${t.id}.wav|1024`,
+    })),
+    userPlaylists: [],
+    folders: [],
+    folderScan: {},
+    settings: { autoSync: false, keepAccess: true, playInBackground: true, autoNextPlaylist: true, crossfade: false, sort: 'added', haptics: true },
+    playCounts: {},
+    recents: [],
+    queueIds: [],
+    index: 0,
+    volume: 0.85,
+    rate: 1,
+    eqPreset: 'flat',
+    eqGains: [0, 0, 0, 0, 0, 0, 0, 0],
+    output: 'iphone',
+    savedPlaylists: [],
+    lastScan: null,
+  }),
+);
+
 const dir = join(ROOT, 'dist', '_expo', 'static', 'js', 'web');
 const bundle = readdirSync(dir).find((file) => file.endsWith('.js'));
 window.eval(readFileSync(join(dir, bundle), 'utf8'));
@@ -109,11 +154,11 @@ const check = (label, passed) => {
 };
 
 await wait(6000);
-check('library renders', /Bad guy|Play All/.test(text()));
+check('library renders', /Alpha Take|Play All/.test(text()));
 
 clickLabel(/Play All/i);
 await wait(900);
-check('play starts and mini player appears', /Open now playing|Bad guy/i.test(text()));
+check('play starts and mini player appears', /Open now playing|Alpha Take/i.test(text()));
 
 clickLabel(/Open now playing/i);
 await wait(1200);
@@ -127,7 +172,7 @@ check('pause is reachable from the player', /Play now playing|Play/.test(text())
 
 clickLabel(/Next/);
 await wait(900);
-check('next track moves the queue', /Small Talk/.test(text()) || /Bad guy/.test(text()));
+check('next track moves the queue', /Bravo Take/.test(text()) || /Charlie Take/.test(text()));
 
 clickLabel(/Menu/i);
 await wait(600);
@@ -143,7 +188,7 @@ check('menu navigation reaches the Equalizer screen', /Reset curve|Responding to
 // Back must return to the shell, and the other menu destination must still work.
 clickLabel(/^Back$/);
 await wait(900);
-check('back returns from a pushed screen', /Play All|Bad guy/.test(text()));
+check('back returns from a pushed screen', /Play All|Alpha Take/.test(text()));
 clickLabel(/Menu/i);
 await wait(500);
 clickLabel(/Downloads/);

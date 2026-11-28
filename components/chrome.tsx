@@ -387,7 +387,7 @@ function PlaybackSheet({ visible, onClose }: { visible: boolean; onClose: () => 
   return (
     <Sheet visible={visible} onClose={onClose} title="Playback">
       <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20, gap: 4 }}>
-        <Toggle label="Load demo library on launch" detail="Fills Tracks with the bundled sample catalog" value={player.settings.autoSync} onChange={(v) => player.updateSettings({ autoSync: v })} />
+        <Toggle label="Auto-sync on launch" detail="Re-scans your granted folders every time the app opens" value={player.settings.autoSync} onChange={(v) => player.updateSettings({ autoSync: v })} />
         <Toggle label="Play with screen off" detail="Songs advance while the display is asleep" value={player.settings.playInBackground} onChange={(v) => player.updateSettings({ playInBackground: v })} />
         <Toggle label="Auto-switch playlist" detail="When one ends — including with the screen off" value={player.settings.autoNextPlaylist} onChange={(v) => player.updateSettings({ autoNextPlaylist: v })} />
         <Toggle label="Crossfade" detail="Fade the last 2 seconds into the next song" value={player.settings.crossfade} onChange={(v) => player.updateSettings({ crossfade: v })} />
@@ -451,8 +451,8 @@ function SettingsSheet({ visible, onClose }: { visible: boolean; onClose: () => 
           onChange={(v) => player.updateSettings({ playInBackground: v })}
         />
         <Toggle
-          label="Load demo library on launch"
-          detail="Fills Tracks with the bundled sample catalog"
+          label="Auto-sync on launch"
+          detail="Re-scans your granted folders every time the app opens"
           value={player.settings.autoSync}
           onChange={(v) => player.updateSettings({ autoSync: v })}
         />
@@ -480,7 +480,9 @@ function SettingsSheet({ visible, onClose }: { visible: boolean; onClose: () => 
         <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 14 }} />
         <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15 }}>About</Text>
         <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 4, lineHeight: 19 }}>
-          Anomono 1.0.0 — a design-faithful music player. Demo songs stream royalty-free bundled loops; your own audio can be imported from the Files app.
+          Anomono 1.0.0 — a design-faithful music player. Your own audio is imported from the folders you grant
+          access to, copied into the app, and played back with your real file. Online Music is a separate, curated
+          catalog with bundled loops.
         </Text>
       </ScrollView>
     </Sheet>

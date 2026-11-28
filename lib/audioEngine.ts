@@ -1,7 +1,22 @@
-import { createAudioPlayer, type AudioMetadata, type AudioPlayer } from 'expo-audio';
+import { createAudioPlayer, type AudioMetadata, type AudioPlayer, type AudioSource } from 'expo-audio';
 import { LOOPS } from './audio';
 
+/**
+ * A source is either a real audio location (file://, http(s)://, content://,
+ * assets-library://) or — only for the bundled demo catalog — an `asset:` uri.
+ *
+ * There used to be a fallback here that silently replaced *any* unrecognised
+ * uri with demo loop 0. That is exactly why an imported song showed its own
+ * name in the player while a demo loop played: the user's file uri was quietly
+ * swapped for bundled audio. Unplayable sources must now fail loudly instead.
+ */
 export type ResolvableSource = string;
+
+const PLAYABLE_PREFIXES = ['file://', 'http://', 'https://', 'content://', 'assets-library://', 'asset://', 'ph://', 'ipod-library://'];
+
+export function isPlayableUri(source: string) {
+  return PLAYABLE_PREFIXES.some((p) => source.startsWith(p));
+}
 
 export interface EngineSnapshot {
   buffering: boolean;
@@ -15,6 +30,12 @@ interface EngineOptions {
   onEnded: () => void;
   /** Fired when buffering/error state changes. */
   onStatus: (snapshot: EngineSnapshot) => void;
+  /**
+   * Fired when the source cannot be played at all (missing file, unreadable
+   * uri, native load failure). The caller surfaces this instead of silently
+   * substituting other audio.
+   */
+  onSourceError?: (source: string, message: string) => void;
   /**
    * Fired when the *system* starts or stops playback behind our back — the
    * lock screen, Control Center, AirPods or a phone call. expo-audio exposes no
@@ -53,6 +74,8 @@ export class AudioEngine {
   private readonly opts: EngineOptions;
   /** Timestamp of the last programmatic play/pause, to ignore echo-back status. */
   private lastCommandAt = 0;
+  /** True while the loaded source is a real audio file (not a bundled demo loop). */
+  private realFile = false;
 
   private readonly onNativeStatus = (status: {
     didJustFinish?: boolean;
@@ -86,12 +109,18 @@ export class AudioEngine {
     return this.player;
   }
 
-  private toNativeSource(source: ResolvableSource) {
-    if (source.startsWith('file://') || source.startsWith('http') || source.startsWith('content://')) {
-      return source;
+  /**
+   * Demo catalog entries are addressed as `asset:<n>`; everything else must be
+   * a real, playable uri. Returns `null` when the source is unusable so `load`
+   * can report it rather than substituting unrelated audio.
+   */
+  private toNativeSource(source: ResolvableSource): AudioSource | null {
+    if (source.startsWith('asset:')) {
+      const idx = Number(source.slice('asset:'.length));
+      // `LOOPS` holds Metro asset ids; expo-audio wants an assetId object.
+      return Number.isInteger(idx) && LOOPS[idx] != null ? { assetId: LOOPS[idx] } : null;
     }
-    const idx = Number(source);
-    return Number.isInteger(idx) && LOOPS[idx] ? LOOPS[idx] : LOOPS[0];
+    return isPlayableUri(source) ? source : null;
   }
 
   /**
@@ -106,15 +135,26 @@ export class AudioEngine {
     this.sinceLoad = 0;
     this.lastReported = -1;
     this.wanted = autoplay;
+    const native = this.toNativeSource(source);
+    if (!native) {
+      this.wanted = false;
+      this.opts.onSourceError?.(source, 'This file cannot be played');
+      this.opts.onStatus({ buffering: false, error: 'This file cannot be played' });
+      return;
+    }
+    this.realFile = !source.startsWith('asset:');
     const player = this.ensurePlayer();
     try {
-      player.replace(this.toNativeSource(source));
-      player.loop = true;
+      player.replace(native);
+      // A real file plays once and reports its own end; only the short demo
+      // loops need looping to cover the catalog's fictional durations.
+      player.loop = !this.realFile;
       player.volume = this.volume;
       player.muted = this.muted;
       player.setPlaybackRate(this.rate, 'medium');
-    } catch {
-      /* the native side is gone; the next load will recreate it */
+    } catch (error) {
+      this.wanted = false;
+      this.opts.onSourceError?.(source, error instanceof Error ? error.message : 'Load failed');
     }
     this.lastTick = Date.now();
     this.lastLoadAt = Date.now();
@@ -152,9 +192,9 @@ export class AudioEngine {
   seekTo(seconds: number) {
     const max = this.trackDuration > 0 ? this.trackDuration : Math.max(0, seconds);
     this.pos = Math.min(Math.max(0, seconds), max);
-    const loopLength = this.loopLength();
+    const target = this.realFile ? this.pos : this.loopLength() > 0 ? this.pos % this.loopLength() : 0;
     try {
-      void this.player?.seekTo(loopLength > 0 ? this.pos % loopLength : 0).catch(() => {});
+      void this.player?.seekTo(target).catch(() => {});
     } catch {}
     this.lastTick = Date.now();
     this.lastReported = this.pos;
@@ -239,6 +279,12 @@ export class AudioEngine {
     return d && Number.isFinite(d) && d > 0.5 ? d : ASSUMED_LOOP_SECONDS;
   }
 
+  /** Duration the native player reports for the loaded file (0 until known). */
+  get nativeDuration() {
+    const d = this.player?.duration;
+    return d && Number.isFinite(d) && d > 0.5 ? d : 0;
+  }
+
   private tick() {
     if (!this.wanted) {
       this.lastTick = Date.now();
@@ -247,9 +293,33 @@ export class AudioEngine {
     const now = Date.now();
     const dt = Math.min(0.6, Math.max(0, (now - this.lastTick) / 1000));
     this.lastTick = now;
-    this.pos += dt * this.rate;
     this.sinceLoad += dt;
     if (this.fadeSeconds > 0) this.applyGain();
+
+    if (this.realFile) {
+      // A real track has a real position: read it from the native player so the
+      // progress bar matches what is actually audible, and let the player's own
+      // duration win over the (often unknown) imported-file guess.
+      const native = this.player?.currentTime ?? 0;
+      const nativeDur = this.nativeDuration;
+      if (nativeDur > 0) this.trackDuration = nativeDur;
+      if (Number.isFinite(native) && native >= 0) this.pos = native;
+      const dur = this.trackDuration;
+      if (dur > 0 && this.pos >= dur - 0.15) {
+        this.pos = dur;
+        this.wanted = false;
+        this.opts.onProgress(this.pos, dur);
+        this.opts.onEnded();
+        return;
+      }
+      if (Math.abs(this.pos - this.lastReported) >= 0.1) {
+        this.lastReported = this.pos;
+        this.opts.onProgress(this.pos, dur);
+      }
+      return;
+    }
+
+    this.pos += dt * this.rate;
     const dur = this.trackDuration;
     if (dur > 0 && this.pos >= dur - 0.02) {
       this.pos = dur;
@@ -258,7 +328,7 @@ export class AudioEngine {
       this.opts.onEnded();
       return;
     }
-    // Keep the native loop roughly aligned after a big seek.
+    // Keep the native demo loop roughly aligned after a big seek.
     const loopLength = this.loopLength();
     if (this.player && loopLength > 1) {
       const loopPos = this.pos % loopLength;

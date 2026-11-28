@@ -35,6 +35,7 @@ jobs:
           npx expo export --platform web --output-dir dist
           node scripts/smoke-test.mjs
           node scripts/e2e-web.mjs
+          node scripts/e2e-imported.mjs
 
   simulator:
     name: Unsigned simulator build
