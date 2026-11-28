@@ -46,22 +46,25 @@ jobs:
       - name: Prebuild iOS project
         run: npx expo prebuild --platform ios --no-install
       - name: Install CocoaPods
+        # `shell: bash` here replaces GitHub's default `bash -e`, which would
+        # abort on the failing command before any diagnostics could run.
+        shell: bash {0}
         run: |
           export COCOAPODS_DISABLE_STATS=1
           echo "ruby: $(ruby -v)"
           echo "pod: $(pod --version 2>&1)"
           echo "xcode: $(xcodebuild -version | head -1)"
           cd ios
-          pod install > "$RUNNER_TEMP/pod-install.log" 2>&1
-          status=$?
-          tail -n 25 "$RUNNER_TEMP/pod-install.log"
-          if [ $status -ne 0 ]; then
-            # Annotations are readable over the API even when job logs are not.
-            while IFS= read -r line; do
-              echo "::error title=pod install::$line"
-            done < <(tail -n 8 "$RUNNER_TEMP/pod-install.log")
-            exit $status
+          if pod install > "$RUNNER_TEMP/pod-install.log" 2>&1; then
+            tail -n 5 "$RUNNER_TEMP/pod-install.log"
+            exit 0
           fi
+          tail -n 30 "$RUNNER_TEMP/pod-install.log"
+          # Annotations are readable over the API even when job logs are not.
+          while IFS= read -r line; do
+            echo "::error title=pod install::$line"
+          done < <(tail -n 10 "$RUNNER_TEMP/pod-install.log")
+          exit 1
       - name: Upload CocoaPods diagnostics
         if: always()
         uses: actions/upload-artifact@v5
@@ -108,22 +111,25 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - run: npx expo prebuild --platform ios --no-install
       - name: Install CocoaPods
+        # `shell: bash` here replaces GitHub's default `bash -e`, which would
+        # abort on the failing command before any diagnostics could run.
+        shell: bash {0}
         run: |
           export COCOAPODS_DISABLE_STATS=1
           echo "ruby: $(ruby -v)"
           echo "pod: $(pod --version 2>&1)"
           echo "xcode: $(xcodebuild -version | head -1)"
           cd ios
-          pod install > "$RUNNER_TEMP/pod-install.log" 2>&1
-          status=$?
-          tail -n 25 "$RUNNER_TEMP/pod-install.log"
-          if [ $status -ne 0 ]; then
-            # Annotations are readable over the API even when job logs are not.
-            while IFS= read -r line; do
-              echo "::error title=pod install::$line"
-            done < <(tail -n 8 "$RUNNER_TEMP/pod-install.log")
-            exit $status
+          if pod install > "$RUNNER_TEMP/pod-install.log" 2>&1; then
+            tail -n 5 "$RUNNER_TEMP/pod-install.log"
+            exit 0
           fi
+          tail -n 30 "$RUNNER_TEMP/pod-install.log"
+          # Annotations are readable over the API even when job logs are not.
+          while IFS= read -r line; do
+            echo "::error title=pod install::$line"
+          done < <(tail -n 10 "$RUNNER_TEMP/pod-install.log")
+          exit 1
       - name: Upload CocoaPods diagnostics
         if: always()
         uses: actions/upload-artifact@v5
