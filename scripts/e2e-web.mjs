@@ -140,6 +140,23 @@ clickLabel(/Equalizer/);
 await wait(900);
 check('menu navigation reaches the Equalizer screen', /Reset curve|Responding to playback/.test(text()));
 
+// Back must return to the shell, and the other menu destination must still work.
+clickLabel(/^Back$/);
+await wait(900);
+check('back returns from a pushed screen', /Play All|Bad guy/.test(text()));
+clickLabel(/Menu/i);
+await wait(500);
+clickLabel(/Downloads/);
+await wait(900);
+check('menu navigation reaches Downloads', /Downloads|songs on this iPhone|No downloads/i.test(text()));
+
+// Sleep timer sheet is a modal, not a route: it must open and offer options.
+clickLabel(/Menu/i);
+await wait(500);
+clickLabel(/Sleep Timer/);
+await wait(600);
+check('sleep timer sheet opens with durations', /30 min|End of track|Off/.test(text()));
+
 check('no runtime errors', problems.length === 0);
 if (problems.length) {
   console.error('\nRuntime errors:');
