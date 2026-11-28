@@ -5,11 +5,6 @@ name: iOS build
 # on every push/PR and validates types, bundles and app boot.
 on:
   workflow_dispatch:
-    inputs:
-      build_unsigned_ipa:
-        description: 'Also produce an unsigned .ipa (for AltStore / Sideloadly)'
-        type: boolean
-        default: true
 
 concurrency:
   group: ios-${{ github.ref }}
