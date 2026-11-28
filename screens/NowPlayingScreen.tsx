@@ -1,0 +1,217 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { useNavigation } from '@react-navigation/native';
+import React, { useState } from 'react';
+import { FlatList, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useChrome } from '../components/chrome';
+import { ArchCover } from '../components/ArchCover';
+import { GlassIcon, HSlider, Pill, Press } from '../components/ui';
+import { dotTime, clock } from '../lib/format';
+import { lyricsFor } from '../lib/catalog';
+import { usePlaybackPosition, usePlayer } from '../lib/player';
+import { font, useTheme } from '../lib/theme';
+
+type Mode = 'player' | 'queue' | 'lyrics';
+
+export function NowPlayingScreen() {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const nav = useNavigation();
+  const chrome = useChrome();
+  const player = usePlayer();
+  const pos = usePlaybackPosition();
+  const win = useWindowDimensions();
+  const width = Math.min(win.width, 480);
+  const height = win.height;
+  const [mode, setMode] = useState<Mode>('player');
+  const [remain, setRemain] = useState(false);
+  const song = player.current;
+  const artW = Math.min(width - 76, 360, Math.max(168, (height - 440) / 1.18));
+
+  const close = () => {
+    if (nav.canGoBack()) nav.goBack();
+  };
+
+  if (!song) {
+    return (
+      <View style={{ flex: 1, backgroundColor: theme.bg, paddingTop: insets.top + 12, paddingHorizontal: 20 }}>
+        <GlassIcon name="chevron-back" onPress={close} label="Back" />
+        <Text style={{ color: theme.text, fontFamily: font.bold, fontSize: 28, marginTop: 24 }}>Nothing playing</Text>
+        <Text style={{ color: theme.textMute, marginTop: 8 }}>Pick a track, or sync songs from Chrome and Music.</Text>
+      </View>
+    );
+  }
+
+  const ratio = song.duration ? Math.min(1, pos / song.duration) : 0;
+  const shown = remain ? Math.max(0, song.duration - pos) : pos;
+  const lyrics = lyricsFor(song);
+  const line = [...lyrics].reverse().find((l) => pos >= l.t) ?? lyrics[0];
+  const next = player.queue[player.index + 1];
+  const fading = player.settings.crossfade && song.duration - pos < 2.2 && next;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <GlassIcon name="chevron-back" onPress={close} label="Back" />
+        <Text style={{ color: theme.textMute, fontFamily: font.medium, fontSize: 12 }}>{player.source?.name ?? 'Anomono'}</Text>
+        <GlassIcon name="ellipsis-horizontal" onPress={chrome.openMenu} label="Menu" />
+      </View>
+
+      <View style={{ flex: 1 }}>
+        {mode === 'player' ? (
+          <View style={{ flex: 1, paddingTop: 8 }}>
+            <ArchCover song={song} width={artW} />
+            {fading ? (
+              <Text style={{ textAlign: 'center', color: theme.textMute, marginTop: 6, fontSize: 12 }}>Crossfade \u00b7 {next.title}</Text>
+            ) : player.eqPreset !== 'flat' ? (
+              <Text style={{ textAlign: 'center', color: theme.textMute, marginTop: 6, fontSize: 12 }}>EQ \u00b7 {player.eqPreset}</Text>
+            ) : null}
+            <View style={{ flex: 1 }} />
+          </View>
+        ) : null}
+
+        {mode === 'queue' ? (
+          <FlatList
+            style={{ flex: 1 }}
+            data={player.queue}
+            keyExtractor={(item, i) => `${item.id}-${i}`}
+            contentContainerStyle={{ paddingTop: 12, paddingBottom: 8 }}
+            ListHeaderComponent={
+              <View style={{ marginBottom: 8, alignItems: 'center' }}>
+                <ArchCover song={song} width={artW} />
+              </View>
+            }
+            renderItem={({ item, index }) => {
+              const on = index === player.index;
+              return (
+                <Pressable
+                  onPress={() => player.playSong(item, player.queue, player.source ?? { id: 'queue', name: 'Queue', kind: 'tracks' })}
+                  style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 36 }}
+                >
+                  <Text numberOfLines={1} style={{ flex: 1, color: on ? theme.text : theme.textDim, fontFamily: on ? font.semibold : font.regular, fontSize: 16 }}>
+                    {item.title}
+                  </Text>
+                  <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 15, fontVariant: ['tabular-nums'], marginLeft: 12 }}>
+                    {dotTime(item.duration)}
+                  </Text>
+                </Pressable>
+              );
+            }}
+          />
+        ) : null}
+
+        {mode === 'lyrics' ? (
+          <FlatList
+            style={{ flex: 1 }}
+            data={lyrics}
+            keyExtractor={(item, i) => `${i}-${item.line}`}
+            contentContainerStyle={{ paddingHorizontal: 28, paddingTop: 28, paddingBottom: 12 }}
+            renderItem={({ item }) => {
+              const on = item.line === line.line;
+              return (
+                <Text style={{ color: on ? theme.text : theme.textMute, fontFamily: on ? font.semibold : font.regular, fontSize: on ? 22 : 18, lineHeight: 32, marginBottom: 14 }}>
+                  {item.line}
+                </Text>
+              );
+            }}
+          />
+        ) : null}
+      </View>
+
+      {mode === 'queue' ? (
+        <Press onPress={() => setMode('player')} label="Show player">
+          <View style={{ alignItems: 'center', paddingBottom: 4 }}>
+            <Ionicons name="chevron-down" size={22} color={theme.textMute} />
+          </View>
+        </Press>
+      ) : null}
+
+      <View style={{ paddingHorizontal: 22, paddingTop: 4 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+          <View style={{ width: 44 }} />
+          <Pressable onPress={() => setRemain((v) => !v)} style={{ flex: 1 }}>
+            <Text style={{ textAlign: 'center', color: theme.text, fontFamily: font.medium, fontSize: 16, fontVariant: ['tabular-nums'] }}>
+              {remain ? '-' : ''}{clock(shown, true)}
+            </Text>
+          </Pressable>
+          <Press onPress={() => player.setRepeatMode('one')} label="Repeat one song">
+            <View style={{ alignItems: 'center', marginRight: 8 }}>
+              <Ionicons name="repeat" size={16} color={player.repeat === 'one' ? theme.accent : theme.text} />
+              <Text style={{ color: player.repeat === 'one' ? theme.accent : theme.textMute, fontFamily: font.semibold, fontSize: 9 }}>1 song</Text>
+            </View>
+          </Press>
+          <Press onPress={() => player.setRepeatMode('all')} label="Repeat all tracks">
+            <View style={{ alignItems: 'center' }}>
+              <Ionicons name="repeat" size={16} color={player.repeat === 'all' ? theme.accent : theme.text} />
+              <Text style={{ color: player.repeat === 'all' ? theme.accent : theme.textMute, fontFamily: font.semibold, fontSize: 9 }}>All</Text>
+            </View>
+          </Press>
+        </View>
+        <HSlider
+          value={ratio}
+          onActiveChange={player.setSeeking}
+          onChange={(v) => player.seekTo(v * song.duration)}
+        />
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 28, paddingTop: 2, paddingBottom: 4 }}>
+        <SideIcon name="shuffle" on={player.shuffle} onPress={player.toggleShuffle} />
+        <Press onPress={player.prev} label="Previous">
+          <Ionicons name="play-skip-back" size={mode === 'player' ? 28 : 24} color={theme.text} />
+        </Press>
+        <Press onPress={player.toggle} label={player.isPlaying ? 'Pause' : 'Play'}>
+          <View
+            style={{
+              width: mode === 'player' ? 72 : 52,
+              height: mode === 'player' ? 72 : 52,
+              borderRadius: 99,
+              backgroundColor: theme.playerButton,
+              alignItems: 'center',
+              justifyContent: 'center',
+              shadowColor: theme.glow ? theme.accent : '#000',
+              shadowOpacity: theme.glow ? 0.65 : 0.16,
+              shadowRadius: 16,
+              shadowOffset: { width: 0, height: 6 },
+              elevation: 6,
+            }}
+          >
+            <Ionicons name={player.isPlaying ? 'pause' : 'play'} size={mode === 'player' ? 30 : 22} color={theme.playerIcon} style={{ marginLeft: player.isPlaying ? 0 : 3 }} />
+          </View>
+        </Press>
+        <Press onPress={player.next} label="Next">
+          <Ionicons name="play-skip-forward" size={mode === 'player' ? 28 : 24} color={theme.text} />
+        </Press>
+        <SideIcon name="list" on={mode === 'queue'} onPress={() => setMode(mode === 'queue' ? 'player' : 'queue')} />
+      </View>
+
+      <View style={{ paddingBottom: Math.max(insets.bottom, 12), paddingTop: 8 }}>
+        <FlatList
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
+          data={[
+            { key: 'r1', node: <Pill icon="repeat" label="Repeat 1 song" active={player.repeat === 'one'} onPress={() => player.setRepeatMode('one')} /> },
+            { key: 'ra', node: <Pill icon="repeat" label="Repeat all tracks" active={player.repeat === 'all'} onPress={() => player.setRepeatMode('all')} /> },
+            { key: 'fav', node: <Pill icon={player.isFav(song.id) ? 'heart' : 'heart-outline'} label="Favourites" active={player.isFav(song.id)} onPress={() => player.toggleFavourite(song.id)} /> },
+            { key: 'dl', node: <Pill icon="download-outline" label={player.downloads.includes(song.id) ? 'On iPhone' : 'Download'} onPress={() => player.download(song)} /> },
+            { key: 'ly', node: <Pill icon="text-outline" label="Lyrics" active={mode === 'lyrics'} onPress={() => setMode(mode === 'lyrics' ? 'player' : 'lyrics')} /> },
+            { key: 'off', node: <Pill icon="moon-outline" label="Screen Off" onPress={() => player.setScreenOff(true)} /> },
+          ]}
+          keyExtractor={(item) => item.key}
+          renderItem={({ item }) => item.node}
+        />
+      </View>
+    </View>
+  );
+}
+
+function SideIcon({ name, on, onPress }: { name: 'shuffle' | 'list'; on: boolean; onPress: () => void }) {
+  const { theme } = useTheme();
+  return (
+    <Press onPress={onPress} label={name}>
+      <View style={{ width: 44, alignItems: 'center' }}>
+        <Ionicons name={name} size={20} color={on ? theme.accent : theme.text} />
+        <View style={{ width: 4, height: 4, borderRadius: 2, marginTop: 5, backgroundColor: on ? theme.accent : 'transparent' }} />
+      </View>
+    </Press>
+  );
+}

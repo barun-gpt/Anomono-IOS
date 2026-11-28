@@ -1,0 +1,153 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { NavigationContainer, DefaultTheme, DarkTheme } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { Image } from 'expo-image';
+import { useFonts } from 'expo-font';
+import { StatusBar } from 'expo-status-bar';
+import {
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+} from '@expo-google-fonts/inter';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Text, View } from 'react-native';
+import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { ChromeProvider } from './components/chrome';
+import { PlayerProvider, usePlayer } from './lib/player';
+import { SelectionProvider } from './lib/selection';
+import { font, ThemeProvider, useTheme } from './lib/theme';
+import type { RootStackParamList } from './lib/types';
+import { DownloadsScreen } from './screens/DownloadsScreen';
+import { EqualizerScreen } from './screens/EqualizerScreen';
+import { MainShell } from './screens/MainShell';
+import { NowPlayingScreen } from './screens/NowPlayingScreen';
+import { PlaylistDetailScreen } from './screens/PlaylistDetailScreen';
+import { SearchScreen } from './screens/SearchScreen';
+import { SyncScreen } from './screens/SyncScreen';
+
+const Stack = createNativeStackNavigator<RootStackParamList>();
+
+export default function App() {
+  const [fontsLoaded] = useFonts({
+    ...Ionicons.font,
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+    Inter_700Bold,
+  });
+
+  if (!fontsLoaded) {
+    return <View style={{ flex: 1, backgroundColor: '#0A0A0C' }} />;
+  }
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ThemeProvider>
+          <PlayerProvider>
+            <SelectionProvider>
+              <Boot />
+            </SelectionProvider>
+          </PlayerProvider>
+        </ThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+}
+
+const logo = require('./assets/images/1795849723198_8143s4cs1.png');
+
+function Splash({ ready, onDone }: { ready: boolean; onDone: () => void }) {
+  const logoIn = useSharedValue(0.72);
+  const logoOpacity = useSharedValue(0);
+  const after = useSharedValue(0);
+  const veil = useSharedValue(1);
+  const done = useRef(onDone);
+  done.current = onDone;
+  const finish = useCallback(() => done.current(), []);
+
+  useEffect(() => {
+    logoOpacity.value = withTiming(1, { duration: 520, easing: Easing.out(Easing.cubic) });
+    logoIn.value = withTiming(1, { duration: 720, easing: Easing.out(Easing.cubic) });
+    after.value = withDelay(780, withTiming(1, { duration: 640, easing: Easing.out(Easing.cubic) }));
+  }, [after, logoIn, logoOpacity]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const t = setTimeout(() => {
+      veil.value = withTiming(0, { duration: 480, easing: Easing.inOut(Easing.cubic) }, (finished) => {
+        if (finished) runOnJS(finish)();
+      });
+    }, 1700);
+    return () => clearTimeout(t);
+  }, [ready, veil]);
+
+  const logoStyle = useAnimatedStyle(() => ({
+    opacity: logoOpacity.value,
+    transform: [{ scale: logoIn.value }],
+  }));
+  const afterStyle = useAnimatedStyle(() => ({
+    opacity: after.value,
+    transform: [{ translateY: (1 - after.value) * 16 }],
+  }));
+  const veilStyle = useAnimatedStyle(() => ({ opacity: veil.value }));
+
+  return (
+    <View style={{ flex: 1, backgroundColor: '#000' }}>
+      <Animated.View style={[{ flex: 1, alignItems: 'center', justifyContent: 'center' }, veilStyle]}>
+        <Animated.View style={logoStyle}>
+          <Image source={logo} style={{ width: 148, height: 148 }} contentFit="contain" />
+        </Animated.View>
+        <Animated.View style={[{ alignItems: 'center', marginTop: 22 }, afterStyle]}>
+          <Text style={{ color: '#fff', fontFamily: font.bold, fontSize: 32, letterSpacing: -0.8 }}>Anomono</Text>
+          <View style={{ width: 72, height: 2, borderRadius: 2, backgroundColor: '#fff', marginTop: 14, opacity: 0.85 }} />
+          <Text style={{ color: 'rgba(255,255,255,0.62)', marginTop: 12, fontFamily: font.medium, fontSize: 13 }}>Music, in the round</Text>
+        </Animated.View>
+      </Animated.View>
+    </View>
+  );
+}
+
+function Boot() {
+  const { hydrated } = usePlayer();
+  const { ready, theme } = useTheme();
+  const [splash, setSplash] = useState(true);
+  if (!hydrated || !ready || splash) {
+    return <Splash ready={hydrated && ready} onDone={() => setSplash(false)} />;
+  }
+  const navTheme = {
+    ...(theme.dark ? DarkTheme : DefaultTheme),
+    colors: {
+      ...(theme.dark ? DarkTheme.colors : DefaultTheme.colors),
+      primary: theme.accent,
+      background: theme.bg,
+      card: theme.bg,
+      text: theme.text,
+      border: theme.divider,
+      notification: theme.accent,
+    },
+  };
+  return (
+    <View style={{ flex: 1, backgroundColor: '#050506', alignItems: 'center' }}>
+      <View style={{ flex: 1, width: '100%', maxWidth: 480, backgroundColor: theme.bg, overflow: 'hidden' }}>
+        <NavigationContainer theme={navTheme}>
+          <ChromeProvider>
+            <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg }, animation: 'slide_from_right' }}>
+              <Stack.Screen name="Main" component={MainShell} />
+              <Stack.Screen name="NowPlaying" component={NowPlayingScreen} options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }} />
+              <Stack.Screen name="Playlist" component={PlaylistDetailScreen} />
+              <Stack.Screen name="Downloads" component={DownloadsScreen} />
+              <Stack.Screen name="Sync" component={SyncScreen} />
+              <Stack.Screen name="Search" component={SearchScreen} />
+              <Stack.Screen name="Equalizer" component={EqualizerScreen} />
+            </Stack.Navigator>
+          </ChromeProvider>
+        </NavigationContainer>
+        <StatusBar style={theme.dark ? 'light' : 'dark'} />
+      </View>
+    </View>
+  );
+}

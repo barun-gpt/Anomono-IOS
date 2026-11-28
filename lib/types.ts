@@ -1,0 +1,94 @@
+export type ThemeId =
+  | 'light'
+  | 'dark'
+  | 'auto'
+  | 'neon'
+  | 'summer'
+  | 'autumn'
+  | 'winter'
+  | 'midnight'
+  | 'sakura'
+  | 'forest';
+
+export type PlaylistKind = 'album' | 'online' | 'radio' | 'user' | 'smart';
+
+export type RepeatMode = 'off' | 'all' | 'one';
+
+export type SortMode = 'added' | 'title' | 'artist' | 'duration';
+
+export type OutputId = 'iphone' | 'airpods' | 'homepod' | 'carplay' | 'bluetooth';
+
+export interface Song {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  albumId: string;
+  duration: number;
+  artwork: string;
+  fallback: string;
+  genre: string;
+  year: number;
+  origin: 'local' | 'online';
+  folder?: string;
+  wave?: 1 | 2;
+  mood?: 'neon';
+  explicit?: boolean;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  description: string;
+  songIds: string[];
+  kind: PlaylistKind;
+  artwork?: string;
+}
+
+export interface QueueSource {
+  id: string;
+  name: string;
+  kind: PlaylistKind | 'tracks' | 'search' | 'downloads';
+}
+
+export interface Settings {
+  autoSync: boolean;
+  playInBackground: boolean;
+  autoNextPlaylist: boolean;
+  crossfade: boolean;
+  sort: SortMode;
+}
+
+export interface Activity {
+  id: string;
+  at: number;
+  message: string;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  path: string;
+  icon: string;
+}
+
+export interface FolderScan {
+  status: 'idle' | 'scanning' | 'done';
+  found: number;
+}
+
+export type SleepMode =
+  | { kind: 'minutes'; until: number; minutes: number }
+  | { kind: 'track' }
+  | { kind: 'playlist' }
+  | null;
+
+export type RootStackParamList = {
+  Main: undefined;
+  NowPlaying: undefined;
+  Playlist: { id: string };
+  Downloads: undefined;
+  Sync: undefined;
+  Search: undefined;
+  Equalizer: undefined;
+};

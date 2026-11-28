@@ -1,0 +1,72 @@
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import React, { useState } from 'react';
+import { Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GlassSheen, GlassTabBar } from '../components/TabBar';
+import { MiniPlayer } from '../components/MiniPlayer';
+import { useChrome } from '../components/chrome';
+import { Image } from 'expo-image';
+import { GlassIcon } from '../components/ui';
+import { FOLDERS } from '../lib/catalog';
+import { tap } from '../lib/haptics';
+import { usePlayer } from '../lib/player';
+import { font, useTheme } from '../lib/theme';
+import type { RootStackParamList } from '../lib/types';
+import { OnlineScreen } from './OnlineScreen';
+import { PlaylistsScreen } from './PlaylistsScreen';
+import { TracksScreen } from './TracksScreen';
+
+export function MainShell() {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const player = usePlayer();
+  const chrome = useChrome();
+  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const [tab, setTab] = useState(0);
+  const folders = FOLDERS.filter((f) => player.library.some((s) => s.folder === f.id)).length;
+  const titles = ['Tracks', 'Playlist', 'Online Music'];
+  const subs = [
+    player.syncing ? `Scanning ${player.scanLabel || 'folders'}\u2026` : `${player.library.length} songs \u00b7 ${folders} folders`,
+    `${player.playlists.length} collections`,
+    'Charts, radio, and new releases',
+  ];
+
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.bg }}>
+      <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 20, paddingBottom: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Image source={require('../assets/images/1795849723198_8143s4cs1.png')} style={{ width: 26, height: 26, borderRadius: 7 }} contentFit="cover" />
+              <Text style={{ color: theme.textMute, fontFamily: font.semibold, fontSize: 11, letterSpacing: 1.8 }}>ANOMONO</Text>
+            </View>
+            <Text style={{ color: theme.text, fontFamily: font.bold, fontSize: 34, letterSpacing: -1, marginTop: 2 }}>{titles[tab]}</Text>
+            <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 2 }}>{subs[tab]}</Text>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 18 }}>
+            <GlassIcon name="search" label="Search" onPress={() => nav.navigate('Search')} />
+            <GlassIcon name="ellipsis-horizontal" label="Menu" onPress={chrome.openMenu} />
+          </View>
+        </View>
+      </View>
+      <View style={{ flex: 1 }}>
+        <View style={{ flex: 1 }}>
+          {tab === 0 ? <TracksScreen /> : null}
+          {tab === 1 ? <PlaylistsScreen /> : null}
+          {tab === 2 ? <OnlineScreen /> : null}
+        </View>
+      </View>
+      <MiniPlayer />
+      <GlassTabBar
+        index={tab}
+        onChange={(i) => {
+          if (i === tab) return;
+          tap();
+          setTab(i);
+        }}
+      />
+      <GlassSheen trigger={tab} />
+    </View>
+  );
+}
