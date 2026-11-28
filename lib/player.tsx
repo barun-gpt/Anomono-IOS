@@ -115,6 +115,29 @@ interface Persist {
   queueMode: 'queue' | 'shuffle' | 'repeat';
 }
 
+/**
+ * Imported tracks live as a small record; the player only speaks `Song`. This
+ * conversion used to be copy-pasted in four places, which is how the restored
+ * queue ended up unable to find imported songs.
+ */
+function importedToSong(t: ImportedTrack): Song {
+  return {
+    id: t.id,
+    title: t.title,
+    artist: t.artist,
+    album: t.album,
+    albumId: 'imported',
+    duration: t.duration,
+    artwork: '',
+    fallback: '#14121c',
+    genre: 'Local Files',
+    year: new Date(t.at).getFullYear(),
+    origin: 'local',
+    folder: 'imported',
+    fileUri: t.uri,
+  };
+}
+
 export interface PlayerApi {
   hydrated: boolean;
   library: Song[];
@@ -285,25 +308,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const engineRef = useRef<AudioEngine | null>(null);
 
   const playlists = useMemo(() => [...BUILT_IN, ...userPlaylists], [userPlaylists]);
-  const importedSongs = useMemo<Song[]>(
-    () =>
-      importedTracks.map((t) => ({
-        id: t.id,
-        title: t.title,
-        artist: t.artist,
-        album: t.album,
-        albumId: 'imported',
-        duration: t.duration,
-        artwork: '',
-        fallback: '#14121c',
-        genre: 'Local Files',
-        year: new Date(t.at).getFullYear(),
-        origin: 'local' as const,
-        folder: 'imported',
-        fileUri: t.uri,
-      })),
-    [importedTracks],
-  );
+  const importedSongs = useMemo<Song[]>(() => importedTracks.map(importedToSong), [importedTracks]);
   const library = useMemo(
     () => [...LOCAL_SONGS.filter((s) => syncedIds.includes(s.id)), ...importedSongs],
     [importedSongs, syncedIds],
@@ -384,24 +389,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return p.songIds
         .map((id) => {
           const imported = importedRef.current.find((t) => t.id === id);
-          if (imported) {
-            return {
-              id: imported.id,
-              title: imported.title,
-              artist: imported.artist,
-              album: imported.album,
-              albumId: 'imported',
-              duration: imported.duration,
-              artwork: '',
-              fallback: '#14121c',
-              genre: 'Local Files',
-              year: new Date(imported.at).getFullYear(),
-              origin: 'local' as const,
-              folder: 'imported',
-              fileUri: imported.uri,
-            } as Song;
-          }
-          return getSong(id);
+          return imported ? importedToSong(imported) : getSong(id);
         })
         .filter((s): s is Song => !!s && (s.origin === 'online' || !!s.fileUri || synced.has(s.id)));
     },
@@ -685,6 +673,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (!live) return;
         if (raw) {
           const data = JSON.parse(raw) as Partial<Persist>;
+          const imported = sanitizeImported(data.imported);
           setFavourites(strArray(data.favourites));
           setDownloads(strArray(data.downloads));
           setUserPlaylists(sanitizePlaylists(data.userPlaylists));
@@ -702,7 +691,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
             setDownloadMeta(meta);
           }
-          setImportedTracks(sanitizeImported(data.imported));
+          setImportedTracks(imported);
           if (typeof data.volume === 'number' && data.volume >= 0 && data.volume <= 1) setVolumeState(data.volume);
           if (typeof data.rate === 'number' && data.rate >= 0.5 && data.rate <= 2) setRateState(data.rate);
           if (typeof data.eqPreset === 'string') setEqPreset(data.eqPreset);
@@ -718,7 +707,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (data.repeat === 'off' || data.repeat === 'all' || data.repeat === 'one') setRepeat(data.repeat);
           setShuffle(!!data.shuffle);
           if (typeof data.lastScan === 'number') setLastScan(data.lastScan);
-          const pool = [...LOCAL_SONGS, ...ONLINE_SONGS];
+          const pool = [...LOCAL_SONGS, ...ONLINE_SONGS, ...imported.map(importedToSong)];
+          // Imported tracks are not in the static catalog, so resolving only
+          // against LOCAL_SONGS/ONLINE_SONGS silently dropped them from the
+          // restored queue (and the queue could end up empty).
           const resolved = (strArray(data.queueIds) ?? [])
             .map((id) => pool.find((s) => s.id === id))
             .filter(isSong);
@@ -1208,9 +1200,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         flash('Cannot remove a song that is playing');
         return;
       }
+      const track = importedRef.current.find((t) => t.id === id);
       importedRef.current = importedRef.current.filter((t) => t.id !== id);
       setImportedTracks(importedRef.current);
       setUserPlaylists((prev) => prev.map((p) => ({ ...p, songIds: p.songIds.filter((x) => x !== id) })));
+      setFavourites((prev) => prev.filter((x) => x !== id));
+      // Removing an import must also reclaim its bytes: the copied file was
+      // previously orphaned in Documents/imports for the life of the install.
+      if (track?.uri) void removeLocalFile(track.uri);
       flash('Removed from library');
     },
     [flash],

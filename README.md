@@ -253,6 +253,12 @@ Every file and line was reviewed. The following were real defects:
     silently did nothing. Replaced with React Navigation's
     `createNavigationContainerRef`, and `npm run e2e` now asserts that tapping
     Equalizer really changes the screen.
+49. **Removing an imported song never deleted its file**, so every import left an
+    orphan in `Documents/imports` forever. Removal now reclaims the bytes and
+    also drops the song from favourites.
+50. **Imported songs disappeared from the queue after a relaunch** — the restored
+    queue was resolved against the static catalog only. It now includes imported
+    tracks, via one shared `importedToSong` helper that replaced four copies.
 
 ## Features added
 

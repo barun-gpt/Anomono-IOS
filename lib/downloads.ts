@@ -33,8 +33,10 @@ export async function downloadSong(
   inflight.add(song.id);
   try {
     const dir = downloadsDir();
-    const extension = song.fileUri?.endsWith('.wav') ? '.wav' : '.wav';
-    const target = new File(dir, `${song.id}${extension}`);
+    // The copied file is always a bundled loop, so the extension is fixed. The
+    // song id is sanitised because it can come from an imported filename.
+    const safeId = song.id.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const target = new File(dir, `${safeId}.wav`);
     if (target.exists) target.delete();
 
     const asset = Asset.fromModule(LOOPS[loopIndexFor(song)]);
