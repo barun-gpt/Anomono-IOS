@@ -36,6 +36,11 @@ jobs:
     needs: typecheck
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      # Precompiled Expo modules resolve Swift packages over the network during
+      # xcodebuild ("Could not resolve package dependencies") on these runners,
+      # so build every module from source instead.
+      EXPO_USE_PRECOMPILED_MODULES: '0'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -90,9 +95,10 @@ jobs:
           status=$?
           grep -E "error:|\*\* BUILD" "$RUNNER_TEMP/xcodebuild.log" | tail -n 20 || true
           if [ $status -ne 0 ]; then
-            while IFS= read -r line; do
-              echo "::error title=Xcode::$line"
-            done < <(grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | head -n 8)
+            # Chunk the tail into bounded annotations; each message is capped.
+            tail -n 120 "$RUNNER_TEMP/xcodebuild.log" | fold -w 900 | tail -n 12 | nl -ba | while IFS= read -r line; do
+              echo "::error title=xcodebuild-tail::$line"
+            done
             exit $status
           fi
       - name: Zip simulator app
@@ -110,6 +116,8 @@ jobs:
     needs: typecheck
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      EXPO_USE_PRECOMPILED_MODULES: '0'
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -167,9 +175,9 @@ jobs:
           status=$?
           grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/xcodebuild.log" | tail -n 20 || true
           if [ $status -ne 0 ]; then
-            while IFS= read -r line; do
-              echo "::error title=Xcode::$line"
-            done < <(grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | head -n 8)
+            tail -n 120 "$RUNNER_TEMP/xcodebuild.log" | fold -w 900 | tail -n 12 | nl -ba | while IFS= read -r line; do
+              echo "::error title=xcodebuild-tail::$line"
+            done
             exit $status
           fi
       - name: Package Payload/Anomono.app into Anomono.ipa
