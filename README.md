@@ -27,7 +27,15 @@ npm run check          # typecheck + web build + boot smoke test + interaction t
 
 ## Getting an installable `.ipa`
 
-There are three supported routes — pick the one that matches your Apple setup.
+**A real build now exists.** GitHub Actions produces
+`Anomono-unsigned-ipa` (16 MB) — a genuine device build with the Release JS
+bundle baked in. Download it from the run's **Artifacts** section, then sideload
+it (AltStore / Sideloadly re-sign it with your free Apple ID). iOS will not
+install it unsigned, which is the one step no automated build can do without
+your Apple credentials.
+
+There are also three routes that build it yourself — pick the one that matches
+your Apple setup.
 
 ### 1. EAS Build (recommended, needs a free Expo account)
 
@@ -259,7 +267,14 @@ Every file and line was reviewed. The following were real defects:
 50. **Imported songs disappeared from the queue after a relaunch** — the restored
     queue was resolved against the static catalog only. It now includes imported
     tracks, via one shared `importedToSong` helper that replaced four copies.
-51. **`pod install` could not run at all.** `react-native-reanimated` was declared
+51. **The iOS build was impossible for two separate reasons.** `pod install`
+    failed because `react-native-reanimated ^4.7.1` resolved to `4.8.0`
+    (needs RN 0.87+; project is on 0.86.3), and even after that `xcodebuild`
+    died with `Could not resolve package dependencies` because
+    `expo-modules-jsi` needs the **Swift 6.2** toolchain (the `macos-15` runner
+    ships 6.1). Both are fixed: native modules are pinned to Expo SDK 57's
+    versions and the macOS jobs run on `macos-26`.
+52. **`pod install` could not run at all.** `react-native-reanimated` was declared
     as `^4.7.1`, which resolved to `4.8.0` — that release requires React Native
     0.87+ and worklets 0.14, while this project is on RN 0.86.3. Its Podfile
     assertion failed, so no iOS build could ever succeed. `screens`,
