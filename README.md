@@ -177,6 +177,25 @@ Every file and line was reviewed. The following were real defects:
     restored state); now checks `canGoBack()`.
 24. **`DownloadsScreen` never surfaced download failures** — the new download
     manager reports real success/failure and the screen lists both.
+25. **Download progress was fake.** A 100 ms timer walked a percentage to 95%
+    regardless of any I/O. It is now driven by the actual file copy, and the
+    store no longer invents a value of its own.
+26. **The seek/volume slider did not follow your finger.** Its thumb read the
+    playback position, which only updates 10×/s, so it snapped back mid-drag.
+    It now tracks the drag and commits on release; it is also a VoiceOver
+    "adjustable" control instead of an unlabelled view.
+27. **"Crossfade" and "Play with screen off" were decorative switches** with no
+    code behind them. Crossfade now fades the tail of a track and ramps the next
+    one in; the screen-off switch now controls background playback.
+28. **`package-lock.json` was out of sync**, so `npm ci` (and therefore any CI)
+    failed on a clean checkout. Regenerated and verified from a fresh clone.
+29. **The generated `.ipa` would have launched to a red screen.** Expo's
+    prebuild project runs Metro in the Release build phase, and an unsigned
+    archive built elsewhere has no JS. `scripts/patch-ios-bundle.mjs` embeds the
+    bundle and removes the phase (verified against a real prebuild).
+30. **EQ copy claimed a double-tap** that was never implemented; the label
+    control now resets the band with a proper accessibility label, and the web
+    build states that its EQ is preview-only.
 
 ## Features added
 
