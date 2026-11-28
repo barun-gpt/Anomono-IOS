@@ -53,7 +53,10 @@ Two workflows ship with the repo:
   `ios-js-bundle` and `ios-native-project` (a pre-generated `ios/` Xcode
   project — just run `pod install` and open `Anomono.xcworkspace`).
 * **iOS build** (`.github/workflows/ios-build.yml`) is a manual
-  (`workflow_dispatch`) macOS build that produces:
+  (`workflow_dispatch`) macOS build. It runs `scripts/patch-ios-bundle.mjs`
+  after prebuild, which bakes the Release JS bundle into the app and removes
+  the Metro build phase — so the resulting `.ipa` launches on its own, with no
+  dev server or Wi-Fi. It produces:
 
 | Artifact | What it is | How to install |
 | --- | --- | --- |

@@ -34,7 +34,6 @@ jobs:
   simulator:
     name: Unsigned simulator build
     needs: typecheck
-    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -45,6 +44,8 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - name: Prebuild iOS project
         run: npx expo prebuild --platform ios --no-install
+      - name: Embed JS so the app runs without the Metro dev server
+        run: node scripts/patch-ios-bundle.mjs --bundle
       - name: Install CocoaPods
         run: |
           cd ios
@@ -75,7 +76,6 @@ jobs:
   unsigned-ipa:
     name: Unsigned device .ipa (sideload)
     needs: typecheck
-    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -85,6 +85,8 @@ jobs:
           cache: npm
       - run: npm ci --legacy-peer-deps
       - run: npx expo prebuild --platform ios --no-install
+      - name: Embed JS so the app runs without the Metro dev server
+        run: node scripts/patch-ios-bundle.mjs --bundle
       - name: Install CocoaPods
         run: |
           cd ios
