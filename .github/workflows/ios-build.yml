@@ -96,8 +96,9 @@ jobs:
           grep -E "error:|\*\* BUILD" "$RUNNER_TEMP/xcodebuild.log" | tail -n 20 || true
           if [ $status -ne 0 ]; then
             # Chunk the tail into bounded annotations; each message is capped.
-            tail -n 120 "$RUNNER_TEMP/xcodebuild.log" | fold -w 900 | tail -n 12 | nl -ba | while IFS= read -r line; do
-              echo "::error title=xcodebuild-tail::$line"
+            # Grep is what matters here: the tail is dominated by "note:" lines.
+            nl -ba "$RUNNER_TEMP/xcodebuild.log" | grep -E " error: |\*\* .* FAILED|Command PhaseScriptExecution failed" | head -n 10 | fold -w 900 | while IFS= read -r line; do
+              echo "::error title=xcodebuild::$line"
             done
             exit $status
           fi
@@ -175,8 +176,9 @@ jobs:
           status=$?
           grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/xcodebuild.log" | tail -n 20 || true
           if [ $status -ne 0 ]; then
-            tail -n 120 "$RUNNER_TEMP/xcodebuild.log" | fold -w 900 | tail -n 12 | nl -ba | while IFS= read -r line; do
-              echo "::error title=xcodebuild-tail::$line"
+            # Grep is what matters here: the tail is dominated by "note:" lines.
+            nl -ba "$RUNNER_TEMP/xcodebuild.log" | grep -E " error: |\*\* .* FAILED|Command PhaseScriptExecution failed" | head -n 10 | fold -w 900 | while IFS= read -r line; do
+              echo "::error title=xcodebuild::$line"
             done
             exit $status
           fi
