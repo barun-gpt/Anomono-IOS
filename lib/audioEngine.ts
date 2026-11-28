@@ -15,6 +15,12 @@ interface EngineOptions {
   onEnded: () => void;
   /** Fired when buffering/error state changes. */
   onStatus: (snapshot: EngineSnapshot) => void;
+  /**
+   * Fired when the *system* starts or stops playback behind our back — the
+   * lock screen, Control Center, AirPods or a phone call. expo-audio exposes no
+   * remote-command callback, so this is the only way to notice.
+   */
+  onExternalPlayState?: (playing: boolean) => void;
 }
 
 /** Fallback length used before the native player has reported its duration. */
@@ -43,13 +49,28 @@ export class AudioEngine {
   private fadeSeconds = 0;
   /** Seconds elapsed since the current source started, for the fade-in ramp. */
   private sinceLoad = 0;
+  private lastLoadAt = 0;
   private readonly opts: EngineOptions;
+  /** Timestamp of the last programmatic play/pause, to ignore echo-back status. */
+  private lastCommandAt = 0;
+
   private readonly onNativeStatus = (status: {
     didJustFinish?: boolean;
     isBuffering?: boolean;
+    playing?: boolean;
     error?: string | null;
   }) => {
     this.opts.onStatus({ buffering: !!status.isBuffering, error: status.error ?? null });
+    if (typeof status.playing !== 'boolean' || !this.player) return;
+    // Ignore status that merely echoes the command we just issued; also ignore
+    // the brief not-yet-playing window right after loading a new source.
+    const settled = Date.now() - Math.max(this.lastCommandAt, this.lastLoadAt) > 900;
+    if (!settled) return;
+    if (status.playing !== this.wanted) {
+      this.wanted = status.playing;
+      this.lastTick = Date.now();
+      this.opts.onExternalPlayState?.(status.playing);
+    }
   };
 
   constructor(opts: EngineOptions) {
@@ -96,6 +117,8 @@ export class AudioEngine {
       /* the native side is gone; the next load will recreate it */
     }
     this.lastTick = Date.now();
+    this.lastLoadAt = Date.now();
+    this.lastCommandAt = Date.now();
     if (autoplay) {
       try {
         player.play();
@@ -111,6 +134,7 @@ export class AudioEngine {
   play() {
     if (!this.player) return;
     this.wanted = true;
+    this.lastCommandAt = Date.now();
     this.lastTick = Date.now();
     try {
       this.player.play();
@@ -119,6 +143,7 @@ export class AudioEngine {
 
   pause() {
     this.wanted = false;
+    this.lastCommandAt = Date.now();
     try {
       this.player?.pause();
     } catch {}

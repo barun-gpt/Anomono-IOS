@@ -235,6 +235,11 @@ Every file and line was reviewed. The following were real defects:
     never persisted, so the app either forgot it or, worse, the countdown was
     re-armed from scratch. The deadline is now stored and the remaining time is
     restored after a cold start.
+44. **Lock-screen and headphone play/pause desynced the whole player.** The UI
+    kept showing "playing" while native audio had stopped, and the wall-clock
+    progress bar kept running. `expo-audio` has no remote-command callback, so
+    the engine now watches `playbackStatusUpdate` for transitions it did not
+    issue and mirrors them back into the UI.
 
 ## Features added
 

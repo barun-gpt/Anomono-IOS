@@ -571,10 +571,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (s.error) setAudioError(s.error);
         }
       },
+      onExternalPlayState: (playing) => {
+        if (shutDown.current) return;
+        // The user pressed play/pause on the lock screen, Control Center, or
+        // their headphones (or a call interrupted us). Without this the UI kept
+        // claiming "playing" while the native player was already stopped, and
+        // the wall-clock position drifted from the audio.
+        playingRef.current = playing;
+        setIsPlaying(playing);
+        if (playing) {
+          engineRef.current?.play();
+          mark('Resumed from lock screen');
+        } else {
+          engineRef.current?.pause();
+          mark('Paused from lock screen');
+        }
+      },
     });
     engineRef.current = engine;
     return engine;
-  }, [notify]);
+  }, [mark, notify]);
 
   const setPlayerSource = useCallback(
     (i: number, autoplay = playingRef.current) => {
