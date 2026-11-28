@@ -247,6 +247,12 @@ Every file and line was reviewed. The following were real defects:
     seek control never imported by any screen). Deleted.
 47. **Haptics only ever tapped.** Downloads and imports now give a success
     haptic, which is how iOS confirms a completed save.
+48. **Every navigating row in the overflow menu was dead.** The overlays render
+    above the navigator, so the `NavigationContext` they read was always null:
+    Downloads, Equalizer, Sync, Add-to-Playlist, Go to Album and Sort Tracks all
+    silently did nothing. Replaced with React Navigation's
+    `createNavigationContainerRef`, and `npm run e2e` now asserts that tapping
+    Equalizer really changes the screen.
 
 ## Features added
 

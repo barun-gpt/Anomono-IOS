@@ -133,6 +133,13 @@ clickLabel(/Menu/i);
 await wait(600);
 check('overflow menu opens with settings entries', /Equalizer|Sleep Timer|Settings/.test(text()));
 
+// The menu itself lives outside NavigationContainer, so this is the regression
+// test for "menu items do nothing": tapping Equalizer must actually change the
+// screen, not just close the sheet.
+clickLabel(/Equalizer/);
+await wait(900);
+check('menu navigation reaches the Equalizer screen', /Reset curve|Responding to playback/.test(text()));
+
 check('no runtime errors', problems.length === 0);
 if (problems.length) {
   console.error('\nRuntime errors:');

@@ -1,6 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { NavigationContext } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { createNavigationContainerRef } from '@react-navigation/native';
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
   Modal,
@@ -24,25 +23,27 @@ import type { IconName } from './ui';
 import type { RootStackParamList, ThemeId } from '../lib/types';
 import { Cover, Glass, HSlider, Pill, Press } from './ui';
 
-/** Module-level bridge to the active stack navigator (ChromeProvider sits above it). */
-const navRef: { current: NativeStackNavigationProp<RootStackParamList> | null } = { current: null };
+/**
+ * The chrome overlays (menu, sheets, screen-off display) render *above* the
+ * navigator so they can cover every screen. That also means `NavigationContext`
+ * is not available to them — the context is only provided inside a screen.
+ *
+ * A module-level ref that ChromeProvider read itself was therefore always
+ * `null`, which silently broke every menu row that navigates
+ * (Downloads, Equalizer, Themes…). React Navigation's `createNavigationContainerRef`
+ * is the supported way to reach the container from outside its tree.
+ */
+export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-/** Lazy navigation so the overlay can render before (or without) a navigator. */
 function useLazyNav() {
-  const fallback = useContext(NavigationContext) as unknown as
-    | NativeStackNavigationProp<RootStackParamList>
-    | undefined;
   return useMemo(
     () => ({
       navigate: (name: keyof RootStackParamList, params?: object) => {
-        // Resolved at press time: `useNavigation()` throws during render when the
-        // overlay is mounted outside the navigator (which crashed the app).
-        const nav = navRef.current ?? fallback;
-        if (!nav) return;
-        (nav.navigate as unknown as (n: string, p?: object) => void)(name, params);
+        if (!navigationRef.isReady()) return;
+        (navigationRef.navigate as unknown as (n: string, p?: object) => void)(name, params);
       },
     }),
-    [fallback],
+    [],
   );
 }
 
@@ -148,8 +149,6 @@ function OverflowMenu({
 }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const navigation = useContext(NavigationContext);
-  navRef.current = navigation as unknown as NativeStackNavigationProp<RootStackParamList> | null;
   const nav = useLazyNav();
   const player = usePlayer();
   const v = useSharedValue(0);

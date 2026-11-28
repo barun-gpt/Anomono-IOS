@@ -16,7 +16,7 @@ import { Text, View } from 'react-native';
 import Animated, { Easing, runOnJS, useAnimatedStyle, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ChromeProvider } from './components/chrome';
+import { ChromeProvider, navigationRef } from './components/chrome';
 import { PlayerProvider, usePlayer } from './lib/player';
 import { SelectionProvider } from './lib/selection';
 import { font, ThemeProvider, useTheme } from './lib/theme';
@@ -141,7 +141,7 @@ function AppNavigator() {
   return (
     <View style={{ flex: 1, backgroundColor: '#050506', alignItems: 'center' }}>
       <View style={{ flex: 1, width: '100%', maxWidth: 480, backgroundColor: theme.bg, overflow: 'hidden' }}>
-        <NavigationContainer theme={navTheme}>
+        <NavigationContainer ref={navigationRef} theme={navTheme}>
           {/*
             ChromeProvider MUST live outside NavigationContainer OR inside a screen: it renders
             overlays (Toast, ScreenOff, Modals) that are not Stack.Screen children. Rendering it as
