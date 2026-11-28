@@ -22,6 +22,11 @@ export function MiniPlayer() {
     <View style={{ position: 'absolute', left: 16, right: 16, bottom: dock.miniBottom, zIndex: 11 }}>
       <Press onPress={() => nav.navigate('NowPlaying')} label="Open now playing">
         <Glass float radius={22} intensity={54} style={{ height: 64, justifyContent: 'center' }}>
+          {isBuffering ? (
+            <View style={{ position: 'absolute', left: 0, right: 0, top: 0, alignItems: 'center' }}>
+              <View style={{ width: 28, height: 2, borderRadius: 2, backgroundColor: theme.accent }} />
+            </View>
+          ) : null}
           <View style={{ position: 'absolute', left: 14, right: 14, top: 0, height: 2, borderRadius: 2, backgroundColor: theme.track }}>
             <View style={{ width: `${ratio * 100}%`, height: 2, backgroundColor: theme.fill }} />
           </View>

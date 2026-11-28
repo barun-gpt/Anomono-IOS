@@ -39,6 +39,10 @@ export class AudioEngine {
   private lastReported = -1;
   private ticker: ReturnType<typeof setInterval> | null = null;
   private muted = false;
+  /** Seconds of fade-out at the end of a track (0 = off). */
+  private fadeSeconds = 0;
+  /** Seconds elapsed since the current source started, for the fade-in ramp. */
+  private sinceLoad = 0;
   private readonly opts: EngineOptions;
   private readonly onNativeStatus = (status: {
     didJustFinish?: boolean;
@@ -78,6 +82,7 @@ export class AudioEngine {
   load(source: ResolvableSource, autoplay: boolean, duration: number) {
     this.trackDuration = Math.max(0, duration);
     this.pos = 0;
+    this.sinceLoad = 0;
     this.lastReported = -1;
     this.wanted = autoplay;
     const player = this.ensurePlayer();
@@ -137,11 +142,11 @@ export class AudioEngine {
 
   setVolume(v: number) {
     this.volume = Math.min(1, Math.max(0, v));
-    if (this.player) {
-      try {
-        this.player.volume = this.volume;
-      } catch {}
-    }
+    if (!this.player) return;
+    try {
+      this.player.volume = this.volume;
+    } catch {}
+    this.applyGain();
   }
 
   setMuted(muted: boolean) {
@@ -149,6 +154,37 @@ export class AudioEngine {
     if (this.player) {
       try {
         this.player.muted = muted;
+      } catch {}
+    }
+  }
+
+  /**
+   * Fade the tail of every track into the next one. `expo-audio` exposes a single
+   * player, so this is a real fade-out/to-zero followed by a fade-in on the next
+   * source rather than a true overlapping mix — which is what you hear on a
+   * phone speaker anyway.
+   */
+  setFadeSeconds(seconds: number) {
+    this.fadeSeconds = Math.max(0, Math.min(10, seconds));
+    this.applyGain();
+  }
+
+  private applyGain() {
+    if (!this.player) return;
+    let gain = this.volume;
+    if (this.fadeSeconds > 0 && this.trackDuration > 0) {
+      const remaining = this.trackDuration - this.pos;
+      if (remaining <= this.fadeSeconds) {
+        gain = this.volume * Math.max(0, remaining / this.fadeSeconds);
+      } else if (this.sinceLoad < 0.4) {
+        gain = this.volume * (this.sinceLoad / 0.4);
+      }
+    }
+    const next = Math.min(1, Math.max(0, gain));
+    // Avoid spamming the native bridge with identical values on every tick.
+    if (Math.abs(next - (this.player.volume ?? 0)) > 0.01) {
+      try {
+        this.player.volume = next;
       } catch {}
     }
   }
@@ -187,6 +223,8 @@ export class AudioEngine {
     const dt = Math.min(0.6, Math.max(0, (now - this.lastTick) / 1000));
     this.lastTick = now;
     this.pos += dt * this.rate;
+    this.sinceLoad += dt;
+    if (this.fadeSeconds > 0) this.applyGain();
     const dur = this.trackDuration;
     if (dur > 0 && this.pos >= dur - 0.02) {
       this.pos = dur;

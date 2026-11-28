@@ -11,12 +11,13 @@ import { EmptyState, OptionRow, Pill, Press, SongRow, useDock } from '../compone
 import { getSong, playlistArt } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
-import type { RootStackParamList, Song } from '../lib/types';
+import type { RootStackParamList } from '../lib/types';
 import { Cover } from '../components/ui';
 
 export function PlaylistDetailScreen() {
   const { theme } = useTheme();
   const dock = useDock();
+  void dock; // kept for layout parity with the other stack screens
   const player = usePlayer();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, 'Playlist'>>();

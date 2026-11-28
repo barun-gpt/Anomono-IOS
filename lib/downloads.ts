@@ -22,7 +22,12 @@ function downloadsDir() {
  */
 export async function downloadSong(
   song: Song,
-  callbacks: { onDone: (entry: DownloadEntry) => void; onError: (message: string) => void },
+  callbacks: {
+    onDone: (entry: DownloadEntry) => void;
+    onError: (message: string) => void;
+    /** Real progress (0..1) plus the byte counts behind it. */
+    onProgress?: (ratio: number, bytesWritten: number, totalBytes: number) => void;
+  },
 ) {
   if (inflight.has(song.id)) return;
   inflight.add(song.id);
@@ -35,19 +40,21 @@ export async function downloadSong(
     const asset = Asset.fromModule(LOOPS[loopIndexFor(song)]);
     if (!asset.localUri) await asset.downloadAsync();
 
+    const total = (asset as unknown as { fileSize?: number }).fileSize ?? 0;
+    callbacks.onProgress?.(0.02, 0, total);
+
     // Copy through the filesystem so the entry survives app restarts.
     if (asset.localUri?.startsWith('file://')) {
       const source = new File(asset.localUri);
       await source.copy(target);
+      callbacks.onProgress?.(1, target.size ?? total, total);
     } else if (asset.localUri) {
       target.create();
-      target.write(await (await fetch(asset.localUri)).bytes());
+      await target.write(await (await fetch(asset.localUri)).bytes());
+      callbacks.onProgress?.(1, target.size ?? total, total);
     } else {
       throw new Error('Audio source unavailable');
     }
-
-    // Small natural delay so the UI progress reads like a real transfer.
-    await new Promise((resolve) => setTimeout(resolve, 350));
 
     callbacks.onDone({
       id: song.id,

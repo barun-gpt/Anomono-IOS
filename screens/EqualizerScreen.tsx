@@ -1,10 +1,10 @@
 import React from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Platform, ScrollView, Text, View } from 'react-native';
 import { StackHeader } from '../components/Header';
 import { EqBars, Pill } from '../components/ui';
 import { BANDS, EQ_PRESETS, clampGain, presetById } from '../lib/eq';
 import { usePlayer } from '../lib/player';
-import { font, useTheme } from '../lib/theme';
+import { useTheme } from '../lib/theme';
 
 export function EqualizerScreen() {
   const { theme } = useTheme();
@@ -57,8 +57,13 @@ export function EqualizerScreen() {
           <Pill icon="pulse" label="Bass" onPress={() => player.setEq('bass', presetById('bass').gains)} />
         </View>
         <Text style={{ color: theme.textMute, fontSize: 12, marginTop: 18, lineHeight: 18 }}>
-          Gains are remembered on this iPhone and follow you between themes. Double-tap a band to reset it.
+          Gains are remembered on this iPhone and follow you between themes. Tap a band label to reset that band.
         </Text>
+        {Platform.OS === 'web' ? (
+          <Text style={{ color: theme.textMute, fontSize: 12, marginTop: 10, lineHeight: 18 }}>
+            Preview only: the web build has no 8-band audio graph, so curves are stored and drawn but not applied.
+          </Text>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -99,12 +104,21 @@ function VSlider({
         onMoveShouldSetResponder={() => true}
         onResponderGrant={(e) => update(e.nativeEvent.locationY)}
         onResponderMove={(e) => update(e.nativeEvent.locationY)}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={(e) =>
+          onChange(clampGain(value + (e.nativeEvent.actionName === 'increment' ? 0.5 : -0.5)))
+        }
       >
         <View style={{ width: 4, height: h, borderRadius: 2, backgroundColor: track, overflow: 'hidden', justifyContent: 'flex-end' }}>
           <View style={{ height: Math.max(4, pct * h), backgroundColor: color }} />
         </View>
       </View>
-      <Text accessibilityRole="button" onPress={onReset} style={{ fontSize: 10, marginTop: 6, color: '#8E8E93' }}>
+      <Text
+        accessibilityRole="button"
+        accessibilityLabel={`Reset ${label} hertz band`}
+        onPress={onReset}
+        style={{ fontSize: 10, marginTop: 6, color: '#8E8E93' }}
+      >
         {label}
       </Text>
     </View>

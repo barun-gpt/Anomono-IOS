@@ -596,10 +596,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  /** Keep engine volume / rate in sync with state. */
+  /** Keep engine volume / rate / fade in sync with state. */
   useEffect(() => {
     engineRef.current?.setVolume(volume);
   }, [volume]);
+  useEffect(() => {
+    engineRef.current?.setFadeSeconds(settings.crossfade ? 2 : 0);
+  }, [settings.crossfade]);
   useEffect(() => {
     engineRef.current?.setRate(rate);
   }, [rate]);
@@ -734,15 +737,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(t);
   }, [handoff]);
 
-  /** Download progress + sleep timer clock. (Playback position comes from the engine.) */
+  /**
+   * Sleep-timer clock + periodic resume-position save.
+   *
+   * This runs while the app is open, so it deliberately stays cheap: 500 ms is
+   * plenty for a minutes-long timer, and AsyncStorage is only touched when the
+   * playback position actually moved (or audio is playing). The old 100 ms loop
+   * wrote to storage every 5 s even while paused with nothing on screen.
+   */
   useEffect(() => {
-    let last = Date.now();
+    let lastSave = positionRef.current;
     let saveTick = 0;
     const id = setInterval(() => {
       const now = Date.now();
-      const dt = Math.min(0.5, (now - last) / 1000);
-      last = now;
-      saveTick += dt;
+      saveTick += 0.5;
 
       const sleepNow = sleepRef.current;
       if (sleepNow?.kind === 'minutes' && now >= sleepNow.until) {
@@ -750,24 +758,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         stopForSleep('Sleep timer ended playback');
       }
 
-      const prog = { ...inProgressRef.current };
-      const ids = Object.keys(prog);
-      if (ids.length) {
-        const finished: string[] = [];
-        for (const sid of ids) {
-          prog[sid] = Math.min(0.95, prog[sid] + dt * 0.42);
-          if (prog[sid] >= 0.95) finished.push(sid);
-        }
-        inProgressRef.current = prog;
-        setInProgress({ ...prog });
-        void finished;
-      }
-
-      if (saveTick > 5) {
+      if (saveTick >= 5) {
         saveTick = 0;
-        void persist();
+        const pos = positionRef.current;
+        if (playingRef.current || Math.abs(pos - lastSave) > 0.5) {
+          lastSave = pos;
+          void persist();
+        }
       }
-    }, 100);
+    }, 500);
     return () => clearInterval(id);
   }, [persist, stopForSleep]);
 
@@ -1080,9 +1079,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         flash(`${song.title} is on this iPhone`);
         return;
       }
-      setInProgress((prev) => ({ ...prev, [song.id]: 0.05 }));
+      setInProgress((prev) => ({ ...prev, [song.id]: 0.02 }));
       flash(`Downloading ${song.title}`);
       void downloadSong(song, {
+        onProgress: (ratio) => {
+          // Real byte progress from the file copy — keep it below 1.0 until the
+          // entry is committed to the store so the row cannot look finished early.
+          const shown = Math.min(0.98, Math.max(0.02, ratio));
+          inProgressRef.current = { ...inProgressRef.current, [song.id]: shown };
+          setInProgress((prev) => (prev[song.id] == null ? prev : { ...prev, [song.id]: shown }));
+        },
         onDone: (entry) => {
           setInProgress((prev) => {
             const next = { ...prev };

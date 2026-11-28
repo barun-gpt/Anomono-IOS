@@ -391,7 +391,7 @@ function PlaybackSheet({ visible, onClose }: { visible: boolean; onClose: () => 
         <Toggle label="Auto-sync local music" detail="Music, Chrome, Downloads, Files, and every folder" value={player.settings.autoSync} onChange={(v) => player.updateSettings({ autoSync: v })} />
         <Toggle label="Play with screen off" detail="Songs advance while the display is asleep" value={player.settings.playInBackground} onChange={(v) => player.updateSettings({ playInBackground: v })} />
         <Toggle label="Auto-switch playlist" detail="When one ends — including with the screen off" value={player.settings.autoNextPlaylist} onChange={(v) => player.updateSettings({ autoNextPlaylist: v })} />
-        <Toggle label="Crossfade" detail="Blend the last two seconds" value={player.settings.crossfade} onChange={(v) => player.updateSettings({ crossfade: v })} />
+        <Toggle label="Crossfade" detail="Fade the last 2 seconds into the next song" value={player.settings.crossfade} onChange={(v) => player.updateSettings({ crossfade: v })} />
         <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15, marginTop: 14 }}>Volume</Text>
         <HSlider value={player.volume} onChange={player.setVolume} />
         <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15, marginTop: 8 }}>Output</Text>

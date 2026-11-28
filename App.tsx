@@ -155,7 +155,7 @@ function AppNavigator() {
 
 function Boot() {
   const { hydrated } = usePlayer();
-  const { ready, theme } = useTheme();
+  const { ready } = useTheme();
   const [splash, setSplash] = useState(true);
   if (!hydrated || !ready || splash) {
     return <Splash ready={hydrated && ready} onDone={() => setSplash(false)} />;
