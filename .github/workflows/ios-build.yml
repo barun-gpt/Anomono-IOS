@@ -198,3 +198,54 @@ jobs:
           name: Anomono-unsigned-ipa
           path: out/Anomono-unsigned.ipa
           retention-days: 30
+
+  spm-probe:
+    name: SPM probe (${{ matrix.label }})
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: precompiled
+            precompiled: '1'
+            rnpath: ''
+          - label: source-rn
+            precompiled: '0'
+            rnpath: '1'
+          - label: source-rn-noresolve
+            precompiled: '0'
+            rnpath: '1'
+    env:
+      EXPO_USE_PRECOMPILED_MODULES: ${{ matrix.precompiled }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npx expo prebuild --platform ios --no-install
+      - name: pod install
+        shell: bash {0}
+        env:
+          REACT_NATIVE_PATH: ${{ matrix.rnpath == '1' && format('{0}/node_modules/react-native', github.workspace) || '' }}
+        run: |
+          cd ios
+          pod install > "$RUNNER_TEMP/pod.log" 2>&1 || { tail -n 15 "$RUNNER_TEMP/pod.log" | while IFS= read -r l; do echo "::error title=pod::$l"; done; exit 1; }
+          echo "::notice title=pod::ok"
+      - name: resolve SPM only
+        shell: bash {0}
+        env:
+          REACT_NATIVE_PATH: ${{ matrix.rnpath == '1' && format('{0}/node_modules/react-native', github.workspace) || '' }}
+        run: |
+          cd ios
+          xcodebuild -workspace Anomono.xcworkspace -scheme Anomono -sdk iphoneos -derivedDataPath build -resolvePackageDependencies > "$RUNNER_TEMP/spm.log" 2>&1
+          status=$?
+          grep -c "" "$RUNNER_TEMP/spm.log" >/dev/null
+          if [ $status -ne 0 ]; then
+            echo "::error title=spm[${{ matrix.label }}]::exit $status"
+            grep -iE "error|resolve|could not" "$RUNNER_TEMP/spm.log" | head -n 6 | fold -w 900 | while IFS= read -r l; do echo "::error title=spm[${{ matrix.label }}]::$l"; done
+            exit $status
+          fi
+          echo "::notice title=spm[${{ matrix.label }}]::resolved"
