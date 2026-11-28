@@ -20,8 +20,8 @@ jobs:
     name: Typecheck & bundle
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -42,8 +42,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -71,7 +71,7 @@ jobs:
         run: |
           cd build/Build/Products/Release-iphonesimulator
           ditto -c -k --sequesterRsrc --keepParent Anomono.app Anomono-simulator.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Anomono-simulator
           path: build/Build/Products/Release-iphonesimulator/Anomono-simulator.zip
@@ -83,8 +83,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -117,7 +117,7 @@ jobs:
           cp -R build/Anomono.xcarchive/Products/Applications/Anomono.app out/Payload/
           cd out
           ditto -c -k --sequesterRsrc --keepParent Payload Anomono-unsigned.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: Anomono-unsigned-ipa
           path: out/Anomono-unsigned.ipa

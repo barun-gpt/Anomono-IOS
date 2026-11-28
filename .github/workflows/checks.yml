@@ -14,8 +14,8 @@ jobs:
     name: Typecheck, bundle & boot tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -39,7 +39,7 @@ jobs:
         run: node scripts/e2e-web.mjs
 
       - name: Upload iOS JS bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ios-js-bundle
           path: out/ios
