@@ -6,6 +6,11 @@ name: iOS build
 on:
   workflow_dispatch:
 
+permissions:
+  # Needed to publish the .ipa to a Release, which — unlike the run's artifact
+  # zip — can be downloaded with a plain browser click.
+  contents: write
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -209,3 +214,11 @@ jobs:
           name: Anomono-unsigned-ipa
           path: out/Anomono-unsigned.ipa
           retention-days: 30
+      - name: Publish .ipa to the release channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create ios-latest out/Anomono-unsigned.ipa \
+            --title "Anomono — latest unsigned iOS build" \
+            --notes "Unsigned device build from commit ${{ github.sha }}, with the Release JS bundle inside. Sideload it with AltStore or Sideloadly, which re-sign it with your own Apple ID — iOS refuses to install it as-is." 
