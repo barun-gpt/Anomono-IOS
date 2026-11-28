@@ -1,9 +1,9 @@
 name: iOS build
 
+# macOS runners are billed at 10x and a device build needs an Apple signing
+# certificate, so this workflow is manual. The light Linux "Checks" workflow runs
+# on every push/PR and validates types, bundles and app boot.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
     inputs:
       build_unsigned_ipa:
@@ -39,6 +39,7 @@ jobs:
   simulator:
     name: Unsigned simulator build
     needs: typecheck
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -79,7 +80,7 @@ jobs:
   unsigned-ipa:
     name: Unsigned device .ipa (sideload)
     needs: typecheck
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

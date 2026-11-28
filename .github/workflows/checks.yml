@@ -1,0 +1,46 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Typecheck, bundle & boot tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --legacy-peer-deps
+
+      - name: TypeScript
+        run: npx tsc --noEmit
+
+      - name: iOS production bundle
+        run: npx expo export --platform ios --output-dir out/ios
+
+      - name: Web bundle
+        run: npx expo export --platform web --output-dir dist
+
+      - name: Boot smoke test
+        run: node scripts/smoke-test.mjs
+
+      - name: UI interaction test
+        run: node scripts/e2e-web.mjs
+
+      - name: Upload iOS JS bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-js-bundle
+          path: out/ios
+          retention-days: 14
