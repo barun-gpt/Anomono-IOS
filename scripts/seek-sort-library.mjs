@@ -79,7 +79,8 @@ const titles = ['Zulu Nights', 'Alpha Dawn', 'Mike Rain'];
 window.localStorage.setItem(
   'arco.player.v2',
   JSON.stringify({
-    favourites: [],
+    // Enough state that every Library section has something to show.
+    favourites: ['imp-seed-1'],
     downloads: [],
     downloadMeta: [],
     imported: titles.map((title, i) => ({
@@ -94,9 +95,9 @@ window.localStorage.setItem(
       at: 10 - i,
       fingerprint: `file:///docs/imports/s${i}.wav|2048`,
     })),
-    userPlaylists: [],
-    folders: [],
-    folderScan: {},
+    userPlaylists: [{ id: 'p-roadtrip', name: 'Roadtrip', kind: 'user', songIds: ['imp-seed-0'], at: 1 }],
+    folders: [{ id: 'f-music', name: 'Music', uri: 'file:///music' }],
+    folderScan: { 'f-music': { status: 'done', found: 3 } },
     settings: { autoSync: false, keepAccess: true, playInBackground: true, autoNextPlaylist: true, crossfade: false, sort: 'added', sort2: 'recent', haptics: true },
     playCounts: {},
     recents: [],
@@ -173,9 +174,51 @@ check(
   /Albums/.test(text()) && /Artists/.test(text()) && /Playlists/.test(text()) && /Favourites/.test(text()) && /All Songs/.test(text()),
 );
 
+// The native stack keeps the tab shell mounted underneath, so a pushed screen's
+// content is appended at the end of the body text rather than replacing it.
+const tail = () => text().slice(-260);
+
 clickAria(/^All Songs,/);
-await wait(900);
-check('All Songs opens from Library', /All Songs/.test(text()) && /Zulu Nights/.test(text()));
+await wait(1000);
+check(
+  'All Songs opens from Library',
+  /All Songs/.test(tail()) && /Zulu Nights/.test(tail()),
+  `screen tail was "${tail().slice(-90)}"`,
+);
+
+// Every Library tile must be a real destination, not a dead end.
+const sections = [
+  ['Albums', /Albums/, /Alpha Album/],
+  ['Artists', /Artists/, /Ari Artist/],
+  ['Playlists', /Playlists/, /Roadtrip/],
+  ['Folders', /Folders/, /Music/],
+];
+for (const [name, heading, content] of sections) {
+  clickAria(/^Back$/);
+  await wait(800);
+  clickAria(new RegExp(`^${name},`));
+  await wait(1000);
+  check(
+    `Library → ${name} opens a real screen`,
+    heading.test(tail()) && content.test(tail()),
+    `screen tail was "${tail().slice(-90)}"`,
+  );
+}
+
+clickAria(/^Back$/);
+await wait(800);
+clickAria(/^Favourites,/);
+await wait(1000);
+// Scope the assertion to the pushed screen: the tab shell stays mounted behind
+// it, and its "Recently added" rail legitimately contains every song.
+const favouritesScreen = tail().slice(tail().indexOf('Favourites'));
+check(
+  'Library → Favourites lists only favourited songs',
+  /Alpha Dawn/.test(favouritesScreen) && !/Zulu Nights/.test(favouritesScreen),
+  `favourites screen was "${favouritesScreen}"`,
+);
+clickAria(/^Back$/);
+await wait(800);
 
 // Title is primary, artist secondary — the reported inversion.
 const rowNodes = [...window.document.querySelectorAll('[aria-label^="Play "]')];
