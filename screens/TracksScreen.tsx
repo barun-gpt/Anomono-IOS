@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, RefreshControl, Text, View, useWindowDimensions } from 'react-native';
 import { ArchCover } from '../components/ArchCover';
 import { SelectionBar } from '../components/SelectionBar';
@@ -8,10 +8,18 @@ import { Cover, EmptyState, OptionRow, Pill, Press, useDock } from '../component
 import { getSong } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
-import type { RootStackParamList, Song } from '../lib/types';
+import type { RootStackParamList, ScrollToTopRef, Song } from '../lib/types';
 import { SongRow } from '../components/ui';
 
-export function TracksScreen() {
+export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
+  const listRef = useRef<FlatList<Song>>(null);
+  useEffect(() => {
+    if (!scrollTop) return;
+    scrollTop.current = () => listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    return () => {
+      scrollTop.current = null;
+    };
+  }, [scrollTop]);
   const { theme } = useTheme();
   const dock = useDock();
   const player = usePlayer();
@@ -28,9 +36,12 @@ export function TracksScreen() {
     return list;
   }, [favOnly, player.favourites, player.library, player.settings.sort]);
 
-  const hero = player.current ?? getSong('s-badguy');
+  const hero = player.current ?? player.library[0] ?? getSong('s-badguy');
   const neon = player.playlists.find((p) => p.id === 'neon-hour');
-  const recentSongs = player.recents.map(getSong).filter((s): s is Song => !!s).slice(0, 8);
+  const recentSongs = player.recents
+    .map((id) => player.allSongs.find((s) => s.id === id) ?? getSong(id))
+    .filter((s): s is Song => !!s)
+    .slice(0, 8);
 
   const playVisible = (shuf = false) => {
     if (!data.length) {
@@ -43,6 +54,7 @@ export function TracksScreen() {
 
   return (
     <FlatList
+      ref={listRef}
       style={{ flex: 1 }}
       data={data}
       keyExtractor={(s) => s.id}
@@ -67,7 +79,7 @@ export function TracksScreen() {
                 }
                 const songs = neon ? player.resolve(neon) : [];
                 if (!songs.length) {
-                  player.flash('Syncing Neon Hour from Music\u2026');
+                  player.flash('Syncing Neon Hour from Music…');
                   return;
                 }
                 player.playAll(songs, { id: 'neon-hour', name: 'Neon Hour', kind: 'album' });
@@ -78,7 +90,7 @@ export function TracksScreen() {
               <View style={{ alignItems: 'center', marginBottom: 8 }}>
                 <ArchCover song={hero} width={artW} titleSize={18} />
                 <Text style={{ color: theme.textMute, fontFamily: font.medium, fontSize: 12, marginTop: 10 }}>
-                  {player.isPlaying ? 'Now spinning' : 'Featured \u00b7 Neon Hour'}
+                  {player.isPlaying ? 'Now spinning' : 'Featured · Neon Hour'}
                 </Text>
               </View>
             </Press>
@@ -123,7 +135,7 @@ export function TracksScreen() {
         <EmptyState
           icon={favOnly ? 'heart-outline' : 'sync'}
           title={favOnly ? 'No favourites yet' : player.syncing ? 'Scanning your iPhone' : 'Nothing synced'}
-          body={favOnly ? 'Tap the heart on any song. Favourites stay on this phone.' : 'Anomono is looking through Music, Chrome, Downloads, Files, WhatsApp, and every audio folder.'}
+          body={favOnly ? 'Tap the heart on any song. Favourites stay on this phone.' : 'Nothing in the library yet. Tap Refresh demo library, or import audio from the Files app in Sync.'}
           action={favOnly ? undefined : 'Sync local songs'}
           onAction={favOnly ? undefined : () => nav.navigate('Sync')}
         />

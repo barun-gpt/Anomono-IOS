@@ -8,7 +8,7 @@ import { ArchCover } from '../components/ArchCover';
 import { GlassIcon, HSlider, Pill, Press } from '../components/ui';
 import { dotTime, clock } from '../lib/format';
 import { lyricsFor } from '../lib/catalog';
-import { usePlaybackPosition, usePlayer } from '../lib/player';
+import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
 
 type Mode = 'player' | 'queue' | 'lyrics';
@@ -19,7 +19,7 @@ export function NowPlayingScreen() {
   const nav = useNavigation();
   const chrome = useChrome();
   const player = usePlayer();
-  const pos = usePlaybackPosition();
+  const pos = player.progress;
   const win = useWindowDimensions();
   const width = Math.min(win.width, 480);
   const height = win.height;
@@ -37,23 +37,27 @@ export function NowPlayingScreen() {
       <View style={{ flex: 1, backgroundColor: theme.bg, paddingTop: insets.top + 12, paddingHorizontal: 20 }}>
         <GlassIcon name="chevron-back" onPress={close} label="Back" />
         <Text style={{ color: theme.text, fontFamily: font.bold, fontSize: 28, marginTop: 24 }}>Nothing playing</Text>
-        <Text style={{ color: theme.textMute, marginTop: 8 }}>Pick a track, or sync songs from Chrome and Music.</Text>
+        <Text style={{ color: theme.textMute, marginTop: 8 }}>Pick a track from Tracks, or import audio from the Files app in Sync.</Text>
       </View>
     );
   }
 
-  const ratio = song.duration ? Math.min(1, pos / song.duration) : 0;
-  const shown = remain ? Math.max(0, song.duration - pos) : pos;
+  // Real duration from the queue entry (the demo loop is shorter than the song).
+  const total = song.duration || player.duration || 0;
+  const ratio = total ? Math.min(1, pos / total) : 0;
+  const shown = remain ? Math.max(0, total - pos) : pos;
   const lyrics = lyricsFor(song);
   const line = [...lyrics].reverse().find((l) => pos >= l.t) ?? lyrics[0];
   const next = player.queue[player.index + 1];
-  const fading = player.settings.crossfade && song.duration - pos < 2.2 && next;
+  const fading = player.settings.crossfade && total - pos < 2.2 && next;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <GlassIcon name="chevron-back" onPress={close} label="Back" />
-        <Text style={{ color: theme.textMute, fontFamily: font.medium, fontSize: 12 }}>{player.source?.name ?? 'Anomono'}</Text>
+        <Text style={{ color: theme.textMute, fontFamily: font.medium, fontSize: 12 }} numberOfLines={1}>
+          {player.source?.name ?? 'Anomono'}
+        </Text>
         <GlassIcon name="ellipsis-horizontal" onPress={chrome.openMenu} label="Menu" />
       </View>
 
@@ -62,9 +66,11 @@ export function NowPlayingScreen() {
           <View style={{ flex: 1, paddingTop: 8 }}>
             <ArchCover song={song} width={artW} />
             {fading ? (
-              <Text style={{ textAlign: 'center', color: theme.textMute, marginTop: 6, fontSize: 12 }}>Crossfade \u00b7 {next.title}</Text>
+              <Text style={{ textAlign: 'center', color: theme.textMute, marginTop: 6, fontSize: 12 }}>Crossfade · {next.title}</Text>
             ) : player.eqPreset !== 'flat' ? (
-              <Text style={{ textAlign: 'center', color: theme.textMute, marginTop: 6, fontSize: 12 }}>EQ \u00b7 {player.eqPreset}</Text>
+              <Text style={{ textAlign: 'center', color: theme.textMute, marginTop: 6, fontSize: 12 }}>EQ · {player.eqPreset}</Text>
+            ) : player.audioError ? (
+              <Text style={{ textAlign: 'center', color: theme.danger, marginTop: 6, fontSize: 12 }} numberOfLines={2}>{player.audioError}</Text>
             ) : null}
             <View style={{ flex: 1 }} />
           </View>
@@ -79,12 +85,22 @@ export function NowPlayingScreen() {
             ListHeaderComponent={
               <View style={{ marginBottom: 8, alignItems: 'center' }}>
                 <ArchCover song={song} width={artW} />
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                  <Pill
+                    icon="shuffle"
+                    label="Shuffle"
+                    active={player.shuffle}
+                    onPress={() => player.playAll(player.queue, player.source ?? { id: 'queue', name: 'Queue', kind: 'tracks' }, true)}
+                  />
+                  <Pill icon="trash-outline" label="Clear" onPress={() => player.clearQueue()} />
+                </View>
               </View>
             }
             renderItem={({ item, index }) => {
               const on = index === player.index;
               return (
                 <Pressable
+                  accessibilityRole="button"
                   onPress={() => player.playSong(item, player.queue, player.source ?? { id: 'queue', name: 'Queue', kind: 'tracks' })}
                   style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 36 }}
                 >
@@ -94,6 +110,11 @@ export function NowPlayingScreen() {
                   <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 15, fontVariant: ['tabular-nums'], marginLeft: 12 }}>
                     {dotTime(item.duration)}
                   </Text>
+                  {!on && player.queue.length > 1 ? (
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${item.title} from queue`} onPress={() => player.removeFromQueue(index)} hitSlop={10} style={{ marginLeft: 12 }}>
+                      <Ionicons name="close" size={16} color={theme.textMute} />
+                    </Pressable>
+                  ) : null}
                 </Pressable>
               );
             }}
@@ -129,7 +150,7 @@ export function NowPlayingScreen() {
       <View style={{ paddingHorizontal: 22, paddingTop: 4 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
           <View style={{ width: 44 }} />
-          <Pressable onPress={() => setRemain((v) => !v)} style={{ flex: 1 }}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Toggle remaining time" onPress={() => setRemain((v) => !v)} style={{ flex: 1 }}>
             <Text style={{ textAlign: 'center', color: theme.text, fontFamily: font.medium, fontSize: 16, fontVariant: ['tabular-nums'] }}>
               {remain ? '-' : ''}{clock(shown, true)}
             </Text>
@@ -150,13 +171,20 @@ export function NowPlayingScreen() {
         <HSlider
           value={ratio}
           onActiveChange={player.setSeeking}
-          onChange={(v) => player.seekTo(v * song.duration)}
+          onChange={(v) => player.seekTo(v * total)}
         />
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4, marginTop: -2 }}>
+          <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 11, fontVariant: ['tabular-nums'] }}>{clock(pos)}</Text>
+          <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 11, fontVariant: ['tabular-nums'] }}>{clock(total)}</Text>
+        </View>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 28, paddingTop: 2, paddingBottom: 4 }}>
         <SideIcon name="shuffle" on={player.shuffle} onPress={player.toggleShuffle} />
         <Press onPress={player.prev} label="Previous">
           <Ionicons name="play-skip-back" size={mode === 'player' ? 28 : 24} color={theme.text} />
+        </Press>
+        <Press onPress={() => player.skipBy(-15)} label="Back 15 seconds">
+          <Ionicons name="play-back" size={20} color={theme.textDim} />
         </Press>
         <Press onPress={player.toggle} label={player.isPlaying ? 'Pause' : 'Play'}>
           <View
@@ -177,6 +205,9 @@ export function NowPlayingScreen() {
             <Ionicons name={player.isPlaying ? 'pause' : 'play'} size={mode === 'player' ? 30 : 22} color={theme.playerIcon} style={{ marginLeft: player.isPlaying ? 0 : 3 }} />
           </View>
         </Press>
+        <Press onPress={() => player.skipBy(15)} label="Forward 15 seconds">
+          <Ionicons name="play-forward" size={20} color={theme.textDim} />
+        </Press>
         <Press onPress={player.next} label="Next">
           <Ionicons name="play-skip-forward" size={mode === 'player' ? 28 : 24} color={theme.text} />
         </Press>
@@ -192,7 +223,17 @@ export function NowPlayingScreen() {
             { key: 'r1', node: <Pill icon="repeat" label="Repeat 1 song" active={player.repeat === 'one'} onPress={() => player.setRepeatMode('one')} /> },
             { key: 'ra', node: <Pill icon="repeat" label="Repeat all tracks" active={player.repeat === 'all'} onPress={() => player.setRepeatMode('all')} /> },
             { key: 'fav', node: <Pill icon={player.isFav(song.id) ? 'heart' : 'heart-outline'} label="Favourites" active={player.isFav(song.id)} onPress={() => player.toggleFavourite(song.id)} /> },
-            { key: 'dl', node: <Pill icon="download-outline" label={player.downloads.includes(song.id) ? 'On iPhone' : 'Download'} onPress={() => player.download(song)} /> },
+            {
+              key: 'dl',
+              node: (
+                <Pill
+                  icon="download-outline"
+                  label={player.downloads.includes(song.id) ? 'On iPhone' : player.inProgress[song.id] != null ? 'Downloading' : 'Download'}
+                  onPress={() => player.download(song)}
+                />
+              ),
+            },
+            { key: 'rate', node: <Pill icon="speedometer-outline" label={`${player.rate}x`} onPress={chrome.openRate} /> },
             { key: 'ly', node: <Pill icon="text-outline" label="Lyrics" active={mode === 'lyrics'} onPress={() => setMode(mode === 'lyrics' ? 'player' : 'lyrics')} /> },
             { key: 'off', node: <Pill icon="moon-outline" label="Screen Off" onPress={() => player.setScreenOff(true)} /> },
           ]}

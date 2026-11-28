@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassSheen, GlassTabBar } from '../components/TabBar';
@@ -12,7 +12,7 @@ import { FOLDERS } from '../lib/catalog';
 import { tap } from '../lib/haptics';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
-import type { RootStackParamList } from '../lib/types';
+import type { RootStackParamList, ScrollToTopRef } from '../lib/types';
 import { OnlineScreen } from './OnlineScreen';
 import { PlaylistsScreen } from './PlaylistsScreen';
 import { TracksScreen } from './TracksScreen';
@@ -24,10 +24,17 @@ export function MainShell() {
   const chrome = useChrome();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [tab, setTab] = useState(0);
+  /**
+   * Tapping the already-selected tab scrolls that list back to the top — the
+   * iOS convention users expect, which previously did nothing at all.
+   */
+  const scrollTop = useRef<() => void>(null) as ScrollToTopRef;
   const folders = FOLDERS.filter((f) => player.library.some((s) => s.folder === f.id)).length;
   const titles = ['Tracks', 'Playlist', 'Online Music'];
   const subs = [
-    player.syncing ? `Scanning ${player.scanLabel || 'folders'}\u2026` : `${player.library.length} songs \u00b7 ${folders} folders`,
+    player.syncing
+      ? `Scanning ${player.scanLabel || 'folders'}…`
+      : `${player.library.length} song${player.library.length === 1 ? '' : 's'} · ${folders} folder${folders === 1 ? '' : 's'}`,
     `${player.playlists.length} collections`,
     'Charts, radio, and new releases',
   ];
@@ -52,17 +59,20 @@ export function MainShell() {
       </View>
       <View style={{ flex: 1 }}>
         <View style={{ flex: 1 }}>
-          {tab === 0 ? <TracksScreen /> : null}
-          {tab === 1 ? <PlaylistsScreen /> : null}
-          {tab === 2 ? <OnlineScreen /> : null}
+          {tab === 0 ? <TracksScreen scrollTop={scrollTop} /> : null}
+          {tab === 1 ? <PlaylistsScreen scrollTop={scrollTop} /> : null}
+          {tab === 2 ? <OnlineScreen scrollTop={scrollTop} /> : null}
         </View>
       </View>
       <MiniPlayer />
       <GlassTabBar
         index={tab}
         onChange={(i) => {
-          if (i === tab) return;
           tap();
+          if (i === tab) {
+            scrollTop.current?.();
+            return;
+          }
           setTab(i);
         }}
       />

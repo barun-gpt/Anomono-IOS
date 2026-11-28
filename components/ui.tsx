@@ -242,24 +242,28 @@ export function EqBars({ color, active }: { color: string; active: boolean }) {
 export function SongRow({
   song,
   onPress,
+  onLongPress,
   subtitle,
+  trailing,
 }: {
   song: Song;
   onPress: () => void;
+  onLongPress?: () => void;
   subtitle?: string;
+  trailing?: React.ReactNode;
 }) {
   const { theme } = useTheme();
   const sel = useSelection();
   const { current, isPlaying, isFav, toggleFavourite, inProgress, downloads, playSong, setRepeatMode, repeat } = usePlayer();
   const active = current?.id === song.id;
   const selected = sel.has(song.id);
-  const sub = subtitle ?? `${song.artist} \u00b7 ${song.origin === 'online' ? 'Online' : folderLabel(song.folder)}`;
+  const sub = subtitle ?? `${song.artist} · ${song.origin === 'online' ? 'Online' : folderLabel(song.folder)}`;
   const dl = inProgress[song.id];
   return (
     <View style={[styles.row, { backgroundColor: active ? theme.card : 'transparent' }]}>
       <Press
         onPress={() => (sel.active ? sel.toggle(song.id) : onPress())}
-        onLongPress={() => sel.start(song.id)}
+        onLongPress={() => (onLongPress ? onLongPress() : sel.start(song.id))}
         label={`Play ${song.title}`}
         fill
       >
@@ -281,7 +285,7 @@ export function SongRow({
               {song.explicit ? <Text style={{ color: theme.textMute, fontSize: 11 }}>  E</Text> : null}
             </Text>
             <Text numberOfLines={1} style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 2 }}>
-              {dl != null ? `Downloading ${Math.round(dl * 100)}%` : downloads.includes(song.id) ? `${sub} \u00b7 On iPhone` : sub}
+              {dl != null ? `Downloading ${Math.round(dl * 100)}%` : downloads.includes(song.id) ? `${sub} · On iPhone` : sub}
             </Text>
           </View>
         </View>
@@ -300,6 +304,7 @@ export function SongRow({
         >
           <Ionicons name="repeat" size={16} color={active && repeat === 'one' ? theme.accent : theme.textMute} />
         </Press>
+        {trailing}
         <Text style={[styles.time, { color: theme.textMute, fontFamily: font.medium }]}>{clock(song.duration)}</Text>
       </View>
     </View>
@@ -318,7 +323,11 @@ export function Cover({
   return (
     <View style={[{ backgroundColor: fallback, overflow: 'hidden' }, style]}>
       <LinearGradient colors={[fallback, '#09090b']} style={StyleSheet.absoluteFill} />
-      <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={240} cachePolicy="memory-disk" />
+      {/* An empty uri is not a valid image source; it produced a failed request
+          per row and a blank grey box instead of the gradient. */}
+      {uri ? (
+        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={240} cachePolicy="memory-disk" />
+      ) : null}
     </View>
   );
 }
@@ -360,10 +369,46 @@ export function OptionRow({ children }: { children: React.ReactNode }) {
   );
 }
 
-export function HSlider({ value, onChange, onActiveChange }: { value: number; onChange: (v: number) => void; onActiveChange?: (active: boolean) => void }) {
+export function HSlider({
+  value,
+  onChange,
+  onActiveChange,
+  center = false,
+  step,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  onActiveChange?: (active: boolean) => void;
+  /** Bi-directional slider: 0.5 is the middle, so e.g. EQ gain can go +/-. */
+  center?: boolean;
+  /** Optional increment so keyboard/AT users still get usable granularity. */
+  step?: number;
+}) {
   const { theme } = useTheme();
   const [w, setW] = React.useState(1);
-  const update = (x: number) => onChange(Math.min(1, Math.max(0, x / Math.max(1, w))));
+  const [dragging, setDragging] = React.useState(false);
+  // While a finger is down the thumb must follow the finger, not the stale
+  // playback/volume value that is still being re-rendered from state.
+  const [dragValue, setDragValue] = React.useState(value);
+  React.useEffect(() => {
+    if (!dragging) setDragValue(value);
+  }, [dragging, value]);
+  const shown = Math.min(1, Math.max(0, dragging ? dragValue : value));
+  const quantize = (v: number) => (step ? Math.round(v / step) * step : v);
+  const update = (x: number) => {
+    const next = quantize(Math.min(1, Math.max(0, x / Math.max(1, w))));
+    setDragValue(next);
+    onChange(next);
+  };
+  const begin = () => {
+    setDragValue(value);
+    setDragging(true);
+    onActiveChange?.(true);
+  };
+  const end = () => {
+    setDragging(false);
+    onActiveChange?.(false);
+  };
   return (
     <View
       style={{ height: 32, justifyContent: 'center' }}
@@ -371,20 +416,44 @@ export function HSlider({ value, onChange, onActiveChange }: { value: number; on
       onStartShouldSetResponder={() => true}
       onMoveShouldSetResponder={() => true}
       onResponderGrant={(e) => {
-        onActiveChange?.(true);
+        begin();
         update(e.nativeEvent.locationX);
       }}
       onResponderMove={(e) => update(e.nativeEvent.locationX)}
-      onResponderRelease={() => onActiveChange?.(false)}
-      onResponderTerminate={() => onActiveChange?.(false)}
+      onResponderRelease={end}
+      onResponderTerminate={end}
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityValue={{ min: 0, max: 100, now: Math.round(shown * 100) }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={(e) => {
+        const delta = step ?? 0.05;
+        const next = e.nativeEvent.actionName === 'increment' ? shown + delta : shown - delta;
+        onChange(quantize(Math.min(1, Math.max(0, next))));
+      }}
     >
       <View style={{ height: 4, borderRadius: 2, backgroundColor: theme.track, overflow: 'hidden' }}>
-        <View style={{ width: `${Math.round(value * 100)}%`, height: 4, backgroundColor: theme.fill }} />
+        {center ? (
+          <>
+            <View
+              style={{
+                position: 'absolute',
+                left: `${Math.min(50, shown * 100)}%`,
+                width: `${Math.abs(shown - 0.5) * 100}%`,
+                height: 4,
+                backgroundColor: theme.fill,
+              }}
+            />
+            <View style={{ position: 'absolute', left: '50%', width: 1, height: 4, backgroundColor: theme.textMute, opacity: 0.5 }} />
+          </>
+        ) : (
+          <View style={{ width: `${Math.round(shown * 100)}%`, height: 4, backgroundColor: theme.fill }} />
+        )}
       </View>
       <View
         style={{
           position: 'absolute',
-          left: `${Math.round(value * 100)}%`,
+          left: `${Math.round(shown * 100)}%`,
           marginLeft: -7,
           width: 14,
           height: 14,

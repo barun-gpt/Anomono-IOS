@@ -4,7 +4,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React from 'react';
 import { Text, View } from 'react-native';
 import { OUTPUTS } from '../lib/catalog';
-import { usePlaybackPosition, usePlayer } from '../lib/player';
+import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
 import type { RootStackParamList } from '../lib/types';
 import { Cover, Glass, Press, useDock } from './ui';
@@ -13,8 +13,8 @@ export function MiniPlayer() {
   const { theme } = useTheme();
   const dock = useDock();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { current, isPlaying, toggle, isFav, toggleFavourite, output } = usePlayer();
-  const pos = usePlaybackPosition();
+  const { current, isPlaying, isBuffering, toggle, isFav, toggleFavourite, output, progress } = usePlayer();
+  const pos = progress;
   if (!current) return null;
   const ratio = current.duration ? Math.min(1, pos / current.duration) : 0;
   const device = OUTPUTS.find((d) => d.id === output);
@@ -22,6 +22,11 @@ export function MiniPlayer() {
     <View style={{ position: 'absolute', left: 16, right: 16, bottom: dock.miniBottom, zIndex: 11 }}>
       <Press onPress={() => nav.navigate('NowPlaying')} label="Open now playing">
         <Glass float radius={22} intensity={54} style={{ height: 64, justifyContent: 'center' }}>
+          {isBuffering ? (
+            <View style={{ position: 'absolute', left: 0, right: 0, top: 0, alignItems: 'center' }}>
+              <View style={{ width: 28, height: 2, borderRadius: 2, backgroundColor: theme.accent }} />
+            </View>
+          ) : null}
           <View style={{ position: 'absolute', left: 14, right: 14, top: 0, height: 2, borderRadius: 2, backgroundColor: theme.track }}>
             <View style={{ width: `${ratio * 100}%`, height: 2, backgroundColor: theme.fill }} />
           </View>
@@ -33,7 +38,7 @@ export function MiniPlayer() {
               </Text>
               <Text numberOfLines={1} style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12, marginTop: 1 }}>
                 {current.artist}
-                {output !== 'iphone' && device ? `  \u00b7  ${device.name}` : ''}
+                {output !== 'iphone' && device ? `  ·  ${device.name}` : ''}
               </Text>
             </View>
             <Press onPress={() => toggleFavourite(current.id)} label="Favourite">

@@ -66,11 +66,21 @@ export function GlassTabBar({ index, onChange }: { index: number; onChange: (i: 
             <LinearGradient colors={[theme.sheen, 'transparent']} style={{ height: 16 }} />
           </Animated.View>
         ) : null}
-        <View style={{ flex: 1, flexDirection: 'row' }}>
+        <View style={{ flex: 1, flexDirection: 'row' }} accessibilityRole="tablist">
           {TABS.map((t, i) => {
             const on = i === index;
             return (
-              <Pressable key={t.label} style={styles.tab} onPress={() => onChange(i)} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+              <Pressable
+                key={t.label}
+                style={styles.tab}
+                onPress={() => onChange(i)}
+                // `tab` is a web-only ARIA role; on iOS the meaningful
+                // announcement is "button, selected" with a spoken label.
+                accessibilityRole="button"
+                accessibilityLabel={t.label}
+                accessibilityHint={on ? 'Scrolls this list to the top' : undefined}
+                accessibilityState={{ selected: on }}
+              >
                 <Ionicons name={t.icon} size={18} color={on ? theme.text : theme.textMute} />
                 <Text style={{ marginTop: 2, fontSize: 10.5, fontFamily: on ? font.semibold : font.medium, color: on ? theme.text : theme.textMute }}>
                   {t.label}

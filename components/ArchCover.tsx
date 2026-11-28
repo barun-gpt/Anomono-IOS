@@ -37,7 +37,14 @@ export function ArchCover({
       }}
     >
       <LinearGradient colors={[song.fallback, '#07060c', '#1a0810']} style={StyleSheet.absoluteFill} />
-      <Image source={{ uri: song.artwork }} style={{ width, height: h * 1.05 }} contentFit="cover" transition={280} cachePolicy="memory-disk" />
+      {/*
+        Only pass a uri when there is one. `source={{ uri: '' }}` made expo-image
+        request the screen's own URL on web and log a failed load on iOS; the
+        gradient underneath is the intended fallback for artwork-less songs.
+      */}
+      {song.artwork ? (
+        <Image source={{ uri: song.artwork }} style={{ width, height: h * 1.05 }} contentFit="cover" transition={280} cachePolicy="memory-disk" />
+      ) : null}
       {neon ? (
         <LinearGradient
           colors={['rgba(12,28,80,0.2)', 'rgba(180,16,48,0.34)', 'rgba(0,0,0,0.05)']}

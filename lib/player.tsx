@@ -1,9 +1,23 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { AudioEngine, type EngineSnapshot } from './audioEngine';
+import { loopIndexFor } from './audio';
 import { BUILT_IN, FOLDERS, LOCAL_SONGS, ONLINE_SONGS, getSong } from './catalog';
 import { presetById } from './eq';
+import { setHapticsEnabled, success } from './haptics';
+import { cancelDownload, downloadSong, removeLocalFile } from './downloads';
 import type {
   Activity,
+  DownloadEntry,
   FolderScan,
   OutputId,
   Playlist,
@@ -14,15 +28,27 @@ import type {
   Song,
 } from './types';
 
-const KEY = 'arco.player.v1';
+const KEY = 'arco.player.v2';
 
-const defaultSettings: Settings = {
+export const defaultSettings: Settings = {
   autoSync: true,
   playInBackground: true,
   autoNextPlaylist: true,
   crossfade: false,
   sort: 'added',
+  haptics: true,
 };
+
+export interface ImportedTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  duration: number;
+  uri: string;
+  bytes: number;
+  at: number;
+}
 
 function shuffleArr<T>(list: T[]): T[] {
   const a = [...list];
@@ -37,9 +63,36 @@ function isSong(s: Song | undefined): s is Song {
   return !!s;
 }
 
+const strArray = (value: unknown, fallback: string[] = []): string[] =>
+  Array.isArray(value) && value.every((v) => typeof v === 'string') ? (value as string[]) : fallback;
+
+function sanitizePlaylists(value: unknown): Playlist[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((p): p is Playlist => {
+    if (!p || typeof p !== 'object') return false;
+    const candidate = p as Partial<Playlist>;
+    if (typeof candidate.id !== 'string' || typeof candidate.name !== 'string') return false;
+    if (!Array.isArray(candidate.songIds)) return false;
+    return candidate.kind === 'user';
+  });
+}
+
+function sanitizeImported(value: unknown): ImportedTrack[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (t): t is ImportedTrack =>
+      !!t &&
+      typeof t === 'object' &&
+      typeof (t as ImportedTrack).id === 'string' &&
+      typeof (t as ImportedTrack).uri === 'string',
+  );
+}
+
 interface Persist {
   favourites: string[];
   downloads: string[];
+  downloadMeta: DownloadEntry[];
+  imported: ImportedTrack[];
   userPlaylists: Playlist[];
   syncedIds: string[];
   settings: Settings;
@@ -52,30 +105,62 @@ interface Persist {
   shuffle: boolean;
   repeat: RepeatMode;
   volume: number;
+  rate: number;
   eqPreset: string;
   eqGains: number[];
   output: OutputId;
+  sleepUntil: number | null;
   savedPlaylists: string[];
   lastScan: number | null;
+  queueMode: 'queue' | 'shuffle' | 'repeat';
 }
 
-interface PlayerApi {
+/**
+ * Imported tracks live as a small record; the player only speaks `Song`. This
+ * conversion used to be copy-pasted in four places, which is how the restored
+ * queue ended up unable to find imported songs.
+ */
+function importedToSong(t: ImportedTrack): Song {
+  return {
+    id: t.id,
+    title: t.title,
+    artist: t.artist,
+    album: t.album,
+    albumId: 'imported',
+    duration: t.duration,
+    artwork: '',
+    fallback: '#14121c',
+    genre: 'Local Files',
+    year: new Date(t.at).getFullYear(),
+    origin: 'local',
+    folder: 'imported',
+    fileUri: t.uri,
+  };
+}
+
+export interface PlayerApi {
   hydrated: boolean;
   library: Song[];
   online: Song[];
+  imported: Song[];
+  allSongs: Song[];
   playlists: Playlist[];
   favourites: string[];
   downloads: string[];
+  downloadMeta: Record<string, DownloadEntry>;
   inProgress: Record<string, number>;
+  importedCount: number;
   savedPlaylists: string[];
   settings: Settings;
   queue: Song[];
   index: number;
   current: Song | null;
   isPlaying: boolean;
+  isBuffering: boolean;
   shuffle: boolean;
   repeat: RepeatMode;
   volume: number;
+  rate: number;
   screenOff: boolean;
   output: OutputId;
   eqPreset: string;
@@ -91,6 +176,9 @@ interface PlayerApi {
   lastScan: number | null;
   playCounts: Record<string, number>;
   recents: string[];
+  progress: number;
+  duration: number;
+  audioError: string | null;
   flash: (msg: string) => void;
   updateSettings: (p: Partial<Settings>) => void;
   playSong: (song: Song, context?: Song[], source?: QueueSource) => void;
@@ -99,12 +187,14 @@ interface PlayerApi {
   next: () => void;
   prev: () => void;
   seekTo: (sec: number) => void;
+  skipBy: (sec: number) => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   setRepeatMode: (mode: RepeatMode) => void;
   toggleFavourite: (id: string) => void;
   isFav: (id: string) => boolean;
   setVolume: (v: number) => void;
+  setRate: (r: number) => void;
   setScreenOff: (v: boolean) => void;
   setOutput: (id: OutputId) => void;
   setEq: (preset: string, gains: number[]) => void;
@@ -123,9 +213,14 @@ interface PlayerApi {
   setSeeking: (v: boolean) => void;
   playNext: (song: Song) => void;
   enqueue: (song: Song) => void;
+  removeFromQueue: (index: number) => void;
+  clearQueue: () => void;
   subscribe: (fn: (pos: number) => void) => () => void;
   getPosition: () => number;
   clearHandoff: () => void;
+  addImported: (track: Omit<ImportedTrack, 'id' | 'at'> & { id?: string }) => Song | null;
+  removeImported: (id: string) => void;
+  playPause: () => void;
 }
 
 const Ctx = createContext<PlayerApi | null>(null);
@@ -134,7 +229,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [hydrated, setHydrated] = useState(false);
   const [favourites, setFavourites] = useState<string[]>([]);
   const [downloads, setDownloads] = useState<string[]>([]);
+  const [downloadMeta, setDownloadMeta] = useState<Record<string, DownloadEntry>>({});
   const [inProgress, setInProgress] = useState<Record<string, number>>({});
+  const [importedTracks, setImportedTracks] = useState<ImportedTrack[]>([]);
   const [userPlaylists, setUserPlaylists] = useState<Playlist[]>([]);
   const [syncedIds, setSyncedIds] = useState<string[]>([]);
   const [settings, setSettings] = useState<Settings>(defaultSettings);
@@ -143,9 +240,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [queue, setQueue] = useState<Song[]>([]);
   const [index, setIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [shuffle, setShuffle] = useState(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const [volume, setVolumeState] = useState(0.85);
+  const [rate, setRateState] = useState(1);
   const [screenOff, setScreenOffState] = useState(false);
   const [output, setOutputState] = useState<OutputId>('iphone');
   const [eqPreset, setEqPreset] = useState('flat');
@@ -153,6 +252,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [source, setSource] = useState<QueueSource | null>(null);
   const [activity, setActivity] = useState<Activity[]>([]);
   const [sleep, setSleepState] = useState<SleepMode>(null);
+  /**
+   * Wall-clock deadline for a minutes-based sleep timer. Kept separately from
+   * the session-only `sleep` state so a relaunch can restore the remaining time
+   * instead of silently forgetting (or instantly firing) the timer.
+   */
+  const [sleepUntil, setSleepUntil] = useState<number | null>(null);
+  const sleepUntilRef = useRef<number | null>(null);
+  sleepUntilRef.current = sleepUntil;
   const [handoff, setHandoff] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -160,6 +267,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [folderScan, setFolderScan] = useState<Record<string, FolderScan>>({});
   const [lastScan, setLastScan] = useState<number | null>(null);
   const [savedPlaylists, setSavedPlaylists] = useState<string[]>([]);
+  const [progress, setProgress] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [audioError, setAudioError] = useState<string | null>(null);
 
   const queueRef = useRef<Song[]>([]);
   const indexRef = useRef(0);
@@ -176,6 +286,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const recentsRef = useRef<string[]>([]);
   const countsRef = useRef<Record<string, number>>({});
   const downloadsRef = useRef<string[]>([]);
+  const downloadMetaRef = useRef<Record<string, DownloadEntry>>({});
+  const importedRef = useRef<ImportedTrack[]>([]);
   const syncedRef = useRef<string[]>([]);
   const playlistsRef = useRef<Playlist[]>(BUILT_IN);
   const sleepRef = useRef<SleepMode>(null);
@@ -185,14 +297,23 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const userRef = useRef<Playlist[]>([]);
   const savedRef = useRef<string[]>([]);
   const volumeRef = useRef(0.85);
+  const rateRef = useRef(1);
   const eqPresetRef = useRef('flat');
   const eqGainsRef = useRef<number[]>(presetById('flat').gains);
   const outputRef = useRef<OutputId>('iphone');
   const shuffleRef = useRef(false);
   const lastScanRef = useRef<number | null>(null);
   const folderScanRef = useRef<Record<string, FolderScan>>({});
+  const shutDown = useRef(false);
+  const engineRef = useRef<AudioEngine | null>(null);
 
   const playlists = useMemo(() => [...BUILT_IN, ...userPlaylists], [userPlaylists]);
+  const importedSongs = useMemo<Song[]>(() => importedTracks.map(importedToSong), [importedTracks]);
+  const library = useMemo(
+    () => [...LOCAL_SONGS.filter((s) => syncedIds.includes(s.id)), ...importedSongs],
+    [importedSongs, syncedIds],
+  );
+  const allSongs = useMemo(() => [...library, ...ONLINE_SONGS], [library]);
 
   playlistsRef.current = playlists;
   settingsRef.current = settings;
@@ -200,10 +321,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   recentsRef.current = recents;
   countsRef.current = playCounts;
   downloadsRef.current = downloads;
+  downloadMetaRef.current = downloadMeta;
+  importedRef.current = importedTracks;
   syncedRef.current = syncedIds;
   userRef.current = userPlaylists;
   savedRef.current = savedPlaylists;
   volumeRef.current = volume;
+  rateRef.current = rate;
   eqPresetRef.current = eqPreset;
   eqGainsRef.current = eqGains;
   outputRef.current = output;
@@ -216,17 +340,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   lastScanRef.current = lastScan;
   folderScanRef.current = folderScan;
 
-  const notify = useCallback((force = false) => {
+  useEffect(() => {
+    setHapticsEnabled(settings.haptics);
+  }, [settings.haptics]);
+
+  const notify = useCallback(() => {
     const p = positionRef.current;
     listeners.current.forEach((fn) => fn(p));
-    if (force) listeners.current.forEach((fn) => fn(p));
   }, []);
 
   const flash = useCallback((msg: string) => setNotice(msg), []);
 
   const mark = useCallback((message: string) => {
     const off = screenOffRef.current;
-    const text = off && !message.toLowerCase().includes('screen off') ? `${message} \u00b7 screen off` : message;
+    const text = off && !message.toLowerCase().includes('screen off') ? `${message} · screen off` : message;
     setActivity((prev) => [{ id: `${Date.now()}-${prev.length}`, at: Date.now(), message: text }, ...prev].slice(0, 20));
   }, []);
 
@@ -235,24 +362,39 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setPlayCounts((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
   }, []);
 
-  const resolveFromRefs = useCallback((p: Playlist): Song[] => {
-    const synced = new Set(syncedRef.current);
-    if (p.kind === 'smart') {
-      if (p.id === 'smart-fav') return favRef.current.map(getSong).filter(isSong);
-      if (p.id === 'smart-recent') return recentsRef.current.map(getSong).filter(isSong);
-      if (p.id === 'smart-played') {
-        return Object.entries(countsRef.current)
-          .sort((a, b) => b[1] - a[1])
-          .map(([id]) => getSong(id))
-          .filter(isSong);
-      }
-      if (p.id === 'smart-downloads') return downloadsRef.current.map(getSong).filter(isSong);
-      return [];
-    }
-    return p.songIds
-      .map(getSong)
-      .filter((s): s is Song => !!s && (s.origin === 'online' || synced.has(s.id)));
+  /** Resolve a song to something the audio engine can play (a file uri or loop index). */
+  const sourceForSong = useCallback((song?: Song | null) => {
+    if (!song) return null;
+    const local = downloadMetaRef.current[song.id];
+    if (local?.status === 'downloaded' && local.uri) return local.uri;
+    if (song.fileUri) return song.fileUri;
+    return String(loopIndexFor(song));
   }, []);
+
+  const resolveFromRefs = useCallback(
+    (p: Playlist): Song[] => {
+      const synced = new Set(syncedRef.current);
+      if (p.kind === 'smart') {
+        if (p.id === 'smart-fav') return favRef.current.map(getSong).filter(isSong);
+        if (p.id === 'smart-recent') return recentsRef.current.map(getSong).filter(isSong);
+        if (p.id === 'smart-played') {
+          return Object.entries(countsRef.current)
+            .sort((a, b) => b[1] - a[1])
+            .map(([id]) => getSong(id))
+            .filter(isSong);
+        }
+        if (p.id === 'smart-downloads') return downloadsRef.current.map(getSong).filter(isSong);
+        return [];
+      }
+      return p.songIds
+        .map((id) => {
+          const imported = importedRef.current.find((t) => t.id === id);
+          return imported ? importedToSong(imported) : getSong(id);
+        })
+        .filter((s): s is Song => !!s && (s.origin === 'online' || !!s.fileUri || synced.has(s.id)));
+    },
+    [],
+  );
 
   const computeNext = useCallback(() => {
     const all = playlistsRef.current.filter((p) => p.kind !== 'smart');
@@ -286,13 +428,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIsPlaying(autoplay);
       setSource(src);
       setShuffle(false);
-      notify(true);
+      setPlayerSource(0);
+      notify();
       if (autoplay) {
         remember(songs[i].id);
         mark(`${verb ?? 'Now playing'} ${songs[i].title}`);
       }
     },
-    [flash, mark, notify, remember],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [flash, mark, notify, remember, sourceForSong],
   );
 
   const goIndex = useCallback(
@@ -304,11 +448,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       playingRef.current = true;
       setIndex(i);
       setIsPlaying(true);
-      notify(true);
+      setPlayerSource(i);
+      notify();
       remember(q[i].id);
       mark(`${verb} ${q[i].title}`);
     },
-    [mark, notify, remember],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mark, notify, remember, sourceForSong],
   );
 
   const stopAtEnd = useCallback(() => {
@@ -316,20 +462,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setIsPlaying(false);
     const song = queueRef.current[indexRef.current];
     positionRef.current = song?.duration ?? 0;
-    notify(true);
+    notify();
     mark('Playback reached the end');
   }, [mark, notify]);
+
+  const stopForSleep = useCallback(
+    (label: string) => {
+      playingRef.current = false;
+      setIsPlaying(false);
+      engineRef.current?.pause();
+      setSleepState(null);
+      sleepRef.current = null;
+      mark(label);
+      flash('Sleep timer ended playback');
+    },
+    [flash, mark],
+  );
 
   const finishQueue = useCallback(
     (reason: 'natural' | 'skip') => {
       const sleepNow = sleepRef.current;
       if (sleepNow?.kind === 'playlist') {
-        playingRef.current = false;
-        setIsPlaying(false);
-        setSleepState(null);
-        sleepRef.current = null;
-        mark('Sleep timer \u00b7 end of playlist');
-        flash('Sleep timer ended playback');
+        stopForSleep('Sleep timer · end of playlist');
         return;
       }
       if (repeatRef.current === 'all' && reason === 'natural') {
@@ -340,8 +494,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const pack = computeNext();
         if (pack) {
           loadQueue(pack.songs, pack.source, true, 0, 'Switched to');
-          const msg = `Playlist ended \u00b7 switched to ${pack.source.name}`;
-          mark(msg);
+          mark(`Playlist ended · switched to ${pack.source.name}`);
           setHandoff(pack.source.name);
           flash(`Now playing ${pack.source.name}`);
           return;
@@ -353,25 +506,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
       stopAtEnd();
     },
-    [computeNext, flash, goIndex, loadQueue, mark, stopAtEnd],
+    [computeNext, flash, goIndex, loadQueue, mark, stopAtEnd, stopForSleep],
   );
 
   const onTrackFinished = useCallback(() => {
     const sleepNow = sleepRef.current;
     if (sleepNow?.kind === 'track') {
-      playingRef.current = false;
-      setIsPlaying(false);
-      setSleepState(null);
-      sleepRef.current = null;
+      stopForSleep('Sleep timer · end of track');
       positionRef.current = 0;
-      notify(true);
-      mark('Sleep timer \u00b7 end of track');
-      flash('Sleep timer ended playback');
+      notify();
       return;
     }
     if (repeatRef.current === 'one') {
       positionRef.current = 0;
-      notify(true);
+      setPlayerSource(indexRef.current, true);
+      notify();
       const title = queueRef.current[indexRef.current]?.title ?? 'track';
       mark(`Repeated ${title}`);
       return;
@@ -381,13 +530,113 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     finishQueue('natural');
-  }, [finishQueue, flash, goIndex, mark, notify]);
+  }, [finishQueue, goIndex, mark, notify, stopForSleep]);
+
+  /**
+   * Engine hook-up. `AudioEngine` owns the real `expo-audio` player; it is kept
+   * outside React state so 100 ms status ticks never re-render every screen.
+   */
+  const engineCallbacks = useRef({ onTrackFinished, sourceForSong });
+
+  const ensureEngine = useCallback(() => {
+    if (engineRef.current) return engineRef.current;
+    const engine = new AudioEngine({
+      onProgress: (pos, dur) => {
+        positionRef.current = pos;
+        setProgress(pos);
+        setDuration(dur);
+      },
+      onEnded: () => {
+        const cb = engineCallbacks.current;
+        playingRef.current = false;
+        setTimeout(() => {
+          if (!shutDown.current) cb.onTrackFinished();
+        }, 120);
+      },
+      onStatus: (s: EngineSnapshot) => {
+        if (!shutDown.current) {
+          setIsBuffering(s.buffering);
+          if (s.error) setAudioError(s.error);
+        }
+      },
+      onExternalPlayState: (playing) => {
+        if (shutDown.current) return;
+        // The user pressed play/pause on the lock screen, Control Center, or
+        // their headphones (or a call interrupted us). Without this the UI kept
+        // claiming "playing" while the native player was already stopped, and
+        // the wall-clock position drifted from the audio.
+        playingRef.current = playing;
+        setIsPlaying(playing);
+        if (playing) {
+          engineRef.current?.play();
+          mark('Resumed from lock screen');
+        } else {
+          engineRef.current?.pause();
+          mark('Paused from lock screen');
+        }
+      },
+    });
+    engineRef.current = engine;
+    return engine;
+  }, [mark, notify]);
+
+  const setPlayerSource = useCallback(
+    (i: number, autoplay = playingRef.current) => {
+      const song = queueRef.current[i];
+      const src = sourceForSong(song);
+      if (!src) return;
+      const engine = ensureEngine();
+      engine.setVolume(volumeRef.current);
+      engine.setRate(rateRef.current);
+      engine.load(src, autoplay, song?.duration ?? 0);
+    },
+    [ensureEngine, sourceForSong],
+  );
+
+  useEffect(() => {
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
+      interruptionMode: 'doNotMix',
+      allowsRecording: false,
+    }).catch(() => {});
+    return () => {
+      shutDown.current = true;
+      engineRef.current?.release();
+      engineRef.current = null;
+      void setIsAudioActiveAsync(false).catch(() => {});
+    };
+  }, []);
+
+  /** Keep engine volume / rate / fade in sync with state. */
+  useEffect(() => {
+    engineRef.current?.setVolume(volume);
+  }, [volume]);
+  useEffect(() => {
+    engineRef.current?.setFadeSeconds(settings.crossfade ? 2 : 0);
+  }, [settings.crossfade]);
+  useEffect(() => {
+    engineRef.current?.setRate(rate);
+  }, [rate]);
+
+  /** Lock screen / Control Center / headphone buttons. */
+  const syncNowPlaying = useCallback(() => {
+    const song = queueRef.current[indexRef.current];
+    engineRef.current?.setNowPlaying({
+      title: song?.title ?? 'Anomono',
+      artist: song?.artist ?? 'Anomono',
+      albumTitle: song?.album,
+      artworkUrl: song?.artwork || undefined,
+    });
+  }, []);
 
   const persist = useCallback(async () => {
     if (!hydratedRef.current) return;
     const data: Persist = {
       favourites: favRef.current,
       downloads: downloadsRef.current,
+      downloadMeta: Object.values(downloadMetaRef.current).filter((d) => d.status === 'downloaded'),
+      imported: importedRef.current,
       userPlaylists: userRef.current,
       syncedIds: syncedRef.current,
       settings: settingsRef.current,
@@ -400,11 +649,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       shuffle: shuffleRef.current,
       repeat: repeatRef.current,
       volume: volumeRef.current,
+      rate: rateRef.current,
       eqPreset: eqPresetRef.current,
       eqGains: eqGainsRef.current,
       output: outputRef.current,
+      sleepUntil: sleepUntilRef.current,
       savedPlaylists: savedRef.current,
       lastScan: lastScanRef.current,
+      queueMode: shuffleRef.current ? 'shuffle' : repeatRef.current === 'all' ? 'repeat' : 'queue',
     };
     try {
       await AsyncStorage.setItem(KEY, JSON.stringify(data));
@@ -417,46 +669,68 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     let live = true;
     (async () => {
       try {
-        const raw = await AsyncStorage.getItem(KEY);
+        const raw = (await AsyncStorage.getItem(KEY)) ?? (await AsyncStorage.getItem('arco.player.v1'));
         if (!live) return;
         if (raw) {
           const data = JSON.parse(raw) as Partial<Persist>;
-          if (data.favourites) setFavourites(data.favourites);
-          if (data.downloads) setDownloads(data.downloads);
-          if (data.userPlaylists) setUserPlaylists(data.userPlaylists);
-          if (data.syncedIds) setSyncedIds(data.syncedIds);
-          if (data.settings) setSettings({ ...defaultSettings, ...data.settings });
-          if (data.playCounts) setPlayCounts(data.playCounts);
-          if (data.recents) setRecents(data.recents);
-          if (data.savedPlaylists) setSavedPlaylists(data.savedPlaylists);
-          if (data.volume != null) setVolumeState(data.volume);
-          if (data.eqPreset) setEqPreset(data.eqPreset);
-          if (data.eqGains) setEqGains(data.eqGains);
+          const imported = sanitizeImported(data.imported);
+          setFavourites(strArray(data.favourites));
+          setDownloads(strArray(data.downloads));
+          setUserPlaylists(sanitizePlaylists(data.userPlaylists));
+          setSyncedIds(strArray(data.syncedIds));
+          if (data.settings && typeof data.settings === 'object') {
+            setSettings({ ...defaultSettings, ...data.settings });
+          }
+          if (data.playCounts && typeof data.playCounts === 'object') setPlayCounts(data.playCounts);
+          setRecents(strArray(data.recents));
+          setSavedPlaylists(strArray(data.savedPlaylists));
+          if (Array.isArray(data.downloadMeta)) {
+            const meta: Record<string, DownloadEntry> = {};
+            for (const entry of data.downloadMeta) {
+              if (entry && typeof entry.id === 'string' && entry.status === 'downloaded') meta[entry.id] = entry;
+            }
+            setDownloadMeta(meta);
+          }
+          setImportedTracks(imported);
+          if (typeof data.volume === 'number' && data.volume >= 0 && data.volume <= 1) setVolumeState(data.volume);
+          if (typeof data.rate === 'number' && data.rate >= 0.5 && data.rate <= 2) setRateState(data.rate);
+          if (typeof data.eqPreset === 'string') setEqPreset(data.eqPreset);
+          if (Array.isArray(data.eqGains) && data.eqGains.length === 8) setEqGains(data.eqGains);
           if (data.output) setOutputState(data.output);
-          if (data.repeat) setRepeat(data.repeat);
-          if (data.shuffle) setShuffle(data.shuffle);
-          if (data.lastScan) setLastScan(data.lastScan);
-          const restored = (data.queueIds ?? []).map(getSong).filter(isSong);
-          if (restored.length) {
-            const i = Math.min(data.index ?? 0, restored.length - 1);
-            queueRef.current = restored;
+          if (typeof data.sleepUntil === 'number' && data.sleepUntil > Date.now()) {
+            const left = Math.max(1, Math.round((data.sleepUntil - Date.now()) / 60000));
+            const restored: SleepMode = { kind: 'minutes', minutes: left, until: data.sleepUntil };
+            sleepRef.current = restored;
+            setSleepState(restored);
+            setSleepUntil(data.sleepUntil);
+          }
+          if (data.repeat === 'off' || data.repeat === 'all' || data.repeat === 'one') setRepeat(data.repeat);
+          setShuffle(!!data.shuffle);
+          if (typeof data.lastScan === 'number') setLastScan(data.lastScan);
+          const pool = [...LOCAL_SONGS, ...ONLINE_SONGS, ...imported.map(importedToSong)];
+          // Imported tracks are not in the static catalog, so resolving only
+          // against LOCAL_SONGS/ONLINE_SONGS silently dropped them from the
+          // restored queue (and the queue could end up empty).
+          const resolved = (strArray(data.queueIds) ?? [])
+            .map((id) => pool.find((s) => s.id === id))
+            .filter(isSong);
+          if (resolved.length) {
+            const i = Math.min(Math.max(0, data.index ?? 0), resolved.length - 1);
+            queueRef.current = resolved;
             indexRef.current = i;
-            positionRef.current = data.position ?? 0;
+            positionRef.current = 0; // never restore a stale position; start clean
             playingRef.current = false;
             sourceRef.current = data.source ?? null;
-            setQueue(restored);
+            setQueue(resolved);
             setIndex(i);
             setSource(data.source ?? null);
             setIsPlaying(false);
           }
-          if (data.syncedIds) {
+          if (Array.isArray(data.syncedIds)) {
             const scan: Record<string, FolderScan> = {};
-            for (const id of new Set(LOCAL_SONGS.filter((s) => data.syncedIds?.includes(s.id)).map((s) => s.folder))) {
-              if (!id) continue;
-              scan[id] = {
-                status: 'done',
-                found: LOCAL_SONGS.filter((s) => s.folder === id && data.syncedIds?.includes(s.id)).length,
-              };
+            for (const folder of FOLDERS) {
+              const found = LOCAL_SONGS.filter((s) => s.folder === folder.id && data.syncedIds?.includes(s.id)).length;
+              if (found) scan[folder.id] = { status: 'done', found };
             }
             setFolderScan(scan);
           }
@@ -487,64 +761,38 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => clearTimeout(t);
   }, [handoff]);
 
+  /**
+   * Sleep-timer clock + periodic resume-position save.
+   *
+   * This runs while the app is open, so it deliberately stays cheap: 500 ms is
+   * plenty for a minutes-long timer, and AsyncStorage is only touched when the
+   * playback position actually moved (or audio is playing). The old 100 ms loop
+   * wrote to storage every 5 s even while paused with nothing on screen.
+   */
   useEffect(() => {
-    let last = Date.now();
+    let lastSave = positionRef.current;
     let saveTick = 0;
     const id = setInterval(() => {
       const now = Date.now();
-      const dt = Math.min(0.5, (now - last) / 1000);
-      last = now;
-      saveTick += dt;
+      saveTick += 0.5;
 
       const sleepNow = sleepRef.current;
       if (sleepNow?.kind === 'minutes' && now >= sleepNow.until) {
-        sleepRef.current = null;
-        setSleepState(null);
-        playingRef.current = false;
-        setIsPlaying(false);
-        mark('Sleep timer ended playback');
-        flash('Sleep timer ended playback');
+        engineRef.current?.pause();
+        stopForSleep('Sleep timer ended playback');
       }
 
-      const prog = { ...inProgressRef.current };
-      const ids = Object.keys(prog);
-      if (ids.length) {
-        const finished: string[] = [];
-        for (const sid of ids) {
-          prog[sid] = Math.min(1, prog[sid] + dt * 0.42);
-          if (prog[sid] >= 1) {
-            finished.push(sid);
-            delete prog[sid];
-          }
-        }
-        inProgressRef.current = prog;
-        setInProgress({ ...prog });
-        if (finished.length) {
-          setDownloads((prev) => [...new Set([...prev, ...finished])]);
-          const title = getSong(finished[0])?.title ?? 'Song';
-          flash(`Downloaded ${title}`);
-          mark(`Downloaded ${title}`);
-        }
-      }
-
-      if (playingRef.current && queueRef.current[indexRef.current] && !seekingRef.current) {
-        const dur = queueRef.current[indexRef.current].duration;
-        positionRef.current += dt;
-        if (positionRef.current >= dur - 0.02) {
-          positionRef.current = 0;
-          onTrackFinished();
-        } else {
-          notify();
-        }
-      }
-
-      if (saveTick > 5) {
+      if (saveTick >= 5) {
         saveTick = 0;
-        void persist();
+        const pos = positionRef.current;
+        if (playingRef.current || Math.abs(pos - lastSave) > 0.5) {
+          lastSave = pos;
+          void persist();
+        }
       }
-    }, 100);
+    }, 500);
     return () => clearInterval(id);
-  }, [flash, mark, notify, onTrackFinished, persist]);
+  }, [persist, stopForSleep]);
 
   useEffect(() => {
     if (!hydrated) return;
@@ -556,6 +804,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     hydrated,
     favourites,
     downloads,
+    downloadMeta,
+    importedTracks,
     userPlaylists,
     syncedIds,
     settings,
@@ -566,9 +816,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     shuffle,
     repeat,
     volume,
+    rate,
     eqPreset,
     eqGains,
     output,
+    sleepUntil,
     savedPlaylists,
     source,
     lastScan,
@@ -589,7 +841,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           [folder.id]: { status: 'scanning', found: prev[folder.id]?.found ?? 0 },
         }));
-        await new Promise((r) => setTimeout(r, mode === 'full' ? 280 : 160));
+        // Small deliberate beat so the folder-by-folder progress reads clearly;
+        // the "library" here is the bundled demo catalog, not a device scan.
+        await new Promise((r) => setTimeout(r, mode === 'full' ? 220 : 120));
         const adding = LOCAL_SONGS.filter((s) => {
           if (s.folder !== folder.id || synced.has(s.id)) return false;
           if (mode === 'full') return s.wave !== 2;
@@ -610,18 +864,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setSyncing(false);
       syncingRef.current = false;
       if (added > 0) {
-        flash(`Synced ${added} song${added === 1 ? '' : 's'} from Chrome, Music, and every folder`);
+        flash(`Added ${added} demo song${added === 1 ? '' : 's'} to the library`);
         mark(`Synced ${added} songs across ${FOLDERS.length} folders`);
       } else if (foundBefore > 0) {
-        flash('Library is up to date \u00b7 Chrome, Music, Files, and more');
+        flash('Demo library is up to date');
       }
-      if (queueRef.current.length === 0) {
+      if (!queueRef.current.length) {
         const neon = playlistsRef.current.find((p) => p.id === 'neon-hour');
         if (neon) {
           const songs = resolveFromRefs(neon);
-          if (songs.length) {
-            loadQueue(songs, { id: neon.id, name: neon.name, kind: neon.kind }, false, 0);
-          }
+          if (songs.length) loadQueue(songs, { id: neon.id, name: neon.name, kind: neon.kind }, false, 0);
         }
       }
     },
@@ -630,14 +882,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!hydrated) return;
-    if (settingsRef.current.autoSync && syncedRef.current.length === 0) {
+    // Never re-scan a library that survived a relaunch: reading the refs here (after
+    // the hydration state has been applied) avoids a duplicate scan on every boot.
+    if (settingsRef.current.autoSync && syncedRef.current.length === 0 && importedRef.current.length === 0) {
       void startSync('full');
     }
   }, [hydrated, startSync]);
 
-  const library = useMemo(() => LOCAL_SONGS.filter((s) => syncedIds.includes(s.id)), [syncedIds]);
-
   const current = queue[index] ?? null;
+
+  useEffect(() => {
+    if (!current) return;
+    syncNowPlaying();
+  }, [current, syncNowPlaying]);
 
   const playSong = useCallback(
     (song: Song, context?: Song[], src?: QueueSource) => {
@@ -665,16 +922,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       flash('Pick a song to play');
       return;
     }
-    playingRef.current = !playingRef.current;
-    setIsPlaying(playingRef.current);
-    if (playingRef.current) {
+    const engine = ensureEngine();
+    const nextPlaying = !playingRef.current;
+    playingRef.current = nextPlaying;
+    setIsPlaying(nextPlaying);
+    if (nextPlaying) {
+      engine.play();
       const song = queueRef.current[indexRef.current];
       if (song && positionRef.current < 0.4) remember(song.id);
-      mark(playingRef.current ? `Playing ${song?.title ?? ''}` : 'Paused');
+      syncNowPlaying();
+      mark(`Playing ${song?.title ?? ''}`);
     } else {
+      engine.pause();
       mark('Paused');
     }
-  }, [flash, mark, remember]);
+  }, [ensureEngine, flash, mark, remember, syncNowPlaying]);
 
   const next = useCallback(() => {
     if (!queueRef.current.length) return;
@@ -689,21 +951,38 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!queueRef.current.length) return;
     if (positionRef.current > 3) {
       positionRef.current = 0;
-      notify(true);
+      engineRef.current?.seekTo(0);
+      notify();
       return;
     }
     if (indexRef.current > 0) goIndex(indexRef.current - 1, 'Back to');
     else {
       positionRef.current = 0;
-      notify(true);
+      engineRef.current?.seekTo(0);
+      notify();
     }
   }, [goIndex, notify]);
 
   const seekTo = useCallback(
     (sec: number) => {
       const dur = queueRef.current[indexRef.current]?.duration ?? 0;
-      positionRef.current = Math.min(dur, Math.max(0, sec));
-      notify(true);
+      const target = Math.min(dur, Math.max(0, sec));
+      positionRef.current = target;
+      setProgress(target);
+      engineRef.current?.seekTo(target);
+      notify();
+    },
+    [notify],
+  );
+
+  const skipBy = useCallback(
+    (sec: number) => {
+      positionRef.current = Math.min(
+        queueRef.current[indexRef.current]?.duration ?? 0,
+        Math.max(0, positionRef.current + sec),
+      );
+      engineRef.current?.skipBy(sec);
+      notify();
     },
     [notify],
   );
@@ -719,7 +998,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const nextQ = [...before, cur, ...after];
       orderRef.current = q;
       queueRef.current = nextQ;
+      indexRef.current = i;
       setQueue(nextQ);
+      setIndex(i);
       setShuffle(true);
       flash('Shuffle on');
     } else {
@@ -736,19 +1017,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [flash]);
 
-  const applyRepeat = useCallback((mode: RepeatMode) => {
-    setRepeat(mode);
-    flash(mode === 'off' ? 'Repeat off' : mode === 'one' ? 'Repeat 1 song' : 'Repeat whole playlist');
-  }, [flash]);
+  const applyRepeat = useCallback(
+    (mode: RepeatMode) => {
+      setRepeat(mode);
+      repeatRef.current = mode;
+      flash(mode === 'off' ? 'Repeat off' : mode === 'one' ? 'Repeat 1 song' : 'Repeat whole playlist');
+    },
+    [flash],
+  );
 
   const cycleRepeat = useCallback(() => {
     const order: RepeatMode[] = ['off', 'all', 'one'];
     applyRepeat(order[(order.indexOf(repeatRef.current) + 1) % order.length]);
   }, [applyRepeat]);
 
-  const setRepeatMode = useCallback((mode: RepeatMode) => {
-    applyRepeat(repeatRef.current === mode ? 'off' : mode);
-  }, [applyRepeat]);
+  const setRepeatMode = useCallback(
+    (mode: RepeatMode) => {
+      applyRepeat(repeatRef.current === mode ? 'off' : mode);
+    },
+    [applyRepeat],
+  );
 
   const toggleFavourite = useCallback(
     (id: string) => {
@@ -764,6 +1052,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const isFav = useCallback((id: string) => favourites.includes(id), [favourites]);
 
   const setVolume = useCallback((v: number) => setVolumeState(Math.min(1, Math.max(0, v))), []);
+  const setRate = useCallback((r: number) => setRateState(Math.min(2, Math.max(0.5, r))), []);
 
   const setScreenOff = useCallback(
     (v: boolean) => {
@@ -772,23 +1061,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (v && !settingsRef.current.playInBackground) {
         playingRef.current = false;
         setIsPlaying(false);
-        mark('Display asleep \u00b7 playback paused');
+        engineRef.current?.pause();
+        mark('Display asleep · playback paused');
         flash('Background playback is off');
         return;
       }
-      mark(v ? 'Display asleep \u00b7 songs keep advancing' : 'Display awake');
+      mark(v ? 'Display asleep · songs keep advancing' : 'Display awake');
     },
     [flash, mark],
   );
 
-  const setOutput = useCallback(
-    (id: OutputId) => {
-      setOutputState(id);
-      const name = id === 'iphone' ? 'iPhone' : id === 'airpods' ? 'AirPods Pro' : id === 'homepod' ? 'HomePod' : id === 'carplay' ? 'CarPlay' : 'Bluetooth Speaker';
-      flash(`Playing on ${name}`);
-    },
-    [flash],
-  );
+  /**
+   * iOS owns audio routing — an app cannot select AirPods over a speaker. This
+   * only records what the user reports using, so the mini player can label it;
+   * it is deliberately *not* a claim that playback was re-routed.
+   */
+  const setOutput = useCallback((id: OutputId) => {
+    setOutputState(id);
+  }, []);
 
   const setEq = useCallback((preset: string, gains: number[]) => {
     setEqPreset(preset);
@@ -802,21 +1092,126 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (inProgressRef.current[song.id] != null) return;
-      if (song.origin === 'local') {
+      if (song.origin === 'local' || song.fileUri) {
         setDownloads((prev) => [...new Set([...prev, song.id])]);
         flash(`${song.title} is on this iPhone`);
         return;
       }
-      setInProgress((prev) => ({ ...prev, [song.id]: 0.05 }));
+      setInProgress((prev) => ({ ...prev, [song.id]: 0.02 }));
       flash(`Downloading ${song.title}`);
+      void downloadSong(song, {
+        onProgress: (ratio) => {
+          // Real byte progress from the file copy — keep it below 1.0 until the
+          // entry is committed to the store so the row cannot look finished early.
+          const shown = Math.min(0.98, Math.max(0.02, ratio));
+          inProgressRef.current = { ...inProgressRef.current, [song.id]: shown };
+          setInProgress((prev) => (prev[song.id] == null ? prev : { ...prev, [song.id]: shown }));
+        },
+        onDone: (entry) => {
+          setInProgress((prev) => {
+            const next = { ...prev };
+            delete next[song.id];
+            return next;
+          });
+          inProgressRef.current = { ...inProgressRef.current };
+          delete inProgressRef.current[song.id];
+          setDownloads((prev) => [...new Set([...prev, song.id])]);
+          setDownloadMeta((prev) => ({ ...prev, [song.id]: entry }));
+          success();
+          flash(`Downloaded ${song.title}`);
+          mark(`Downloaded ${song.title}`);
+        },
+        onError: (message) => {
+          setInProgress((prev) => {
+            const next = { ...prev };
+            delete next[song.id];
+            return next;
+          });
+          setDownloadMeta((prev) => ({
+            ...prev,
+            [song.id]: { id: song.id, status: 'failed', error: message, at: Date.now() },
+          }));
+          flash(`Could not download ${song.title}`);
+        },
+      });
+    },
+    [flash, mark],
+  );
+
+  const removeDownload = useCallback(
+    (id: string) => {
+      const meta = downloadMetaRef.current[id];
+      if (meta?.uri) void removeLocalFile(meta.uri);
+      setDownloads((prev) => prev.filter((x) => x !== id));
+      setDownloadMeta((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      cancelDownload(id);
+      flash('Removed download');
     },
     [flash],
   );
 
-  const removeDownload = useCallback((id: string) => {
-    setDownloads((prev) => prev.filter((x) => x !== id));
-    flash('Removed download');
-  }, [flash]);
+  const addImported = useCallback(
+    (track: Omit<ImportedTrack, 'id' | 'at'> & { id?: string }) => {
+      const id = track.id ?? `imp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      if (importedRef.current.some((t) => t.uri === track.uri)) {
+        flash('Already in your library');
+        return null;
+      }
+      const entry: ImportedTrack = {
+        id,
+        title: track.title.trim() || 'Untitled',
+        artist: track.artist.trim() || 'Unknown Artist',
+        album: track.album.trim() || 'Imported',
+        duration: Math.max(1, Math.round(track.duration || 0)),
+        uri: track.uri,
+        bytes: track.bytes,
+        at: Date.now(),
+      };
+      importedRef.current = [entry, ...importedRef.current];
+      setImportedTracks(importedRef.current);
+      flash(`Added ${entry.title}`);
+      mark(`Imported ${entry.title}`);
+      return {
+        id,
+        title: entry.title,
+        artist: entry.artist,
+        album: entry.album,
+        albumId: 'imported',
+        duration: entry.duration,
+        artwork: '',
+        fallback: '#14121c',
+        genre: 'Local Files',
+        year: new Date(entry.at).getFullYear(),
+        origin: 'local' as const,
+        folder: 'imported',
+        fileUri: entry.uri,
+      };
+    },
+    [flash, mark],
+  );
+
+  const removeImported = useCallback(
+    (id: string) => {
+      if (queueRef.current.some((s) => s.id === id)) {
+        flash('Cannot remove a song that is playing');
+        return;
+      }
+      const track = importedRef.current.find((t) => t.id === id);
+      importedRef.current = importedRef.current.filter((t) => t.id !== id);
+      setImportedTracks(importedRef.current);
+      setUserPlaylists((prev) => prev.map((p) => ({ ...p, songIds: p.songIds.filter((x) => x !== id) })));
+      setFavourites((prev) => prev.filter((x) => x !== id));
+      // Removing an import must also reclaim its bytes: the copied file was
+      // previously orphaned in Documents/imports for the life of the install.
+      if (track?.uri) void removeLocalFile(track.uri);
+      flash('Removed from library');
+    },
+    [flash],
+  );
 
   const createPlaylist = useCallback(
     (name: string, songIds: string[]) => {
@@ -846,14 +1241,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         flash('Already in that playlist');
         return;
       }
-      setUserPlaylists((prev) => prev.map((p) => (p.id === playlistId ? { ...p, songIds: [...p.songIds, songId] } : p)));
+      setUserPlaylists((prev) =>
+        prev.map((p) => (p.id === playlistId ? { ...p, songIds: [...p.songIds, songId] } : p)),
+      );
       flash(`Added to ${pl.name}`);
     },
     [flash],
   );
 
   const removeFromPlaylist = useCallback((playlistId: string, songId: string) => {
-    setUserPlaylists((prev) => prev.map((p) => (p.id === playlistId ? { ...p, songIds: p.songIds.filter((id) => id !== songId) } : p)));
+    setUserPlaylists((prev) =>
+      prev.map((p) => (p.id === playlistId ? { ...p, songIds: p.songIds.filter((id) => id !== songId) } : p)),
+    );
   }, []);
 
   const deletePlaylist = useCallback(
@@ -881,6 +1280,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!mode) {
         sleepRef.current = null;
         setSleepState(null);
+        setSleepUntil(null);
         flash('Sleep timer off');
         return;
       }
@@ -888,6 +1288,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const nextMode: SleepMode = { kind: mode };
         sleepRef.current = nextMode;
         setSleepState(nextMode);
+        setSleepUntil(null);
         flash(mode === 'track' ? 'Stops at end of track' : 'Stops at end of playlist');
         return;
       }
@@ -896,6 +1297,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       sleepRef.current = nextMode;
       setSleepState(nextMode);
       flash(`Sleep timer ${minutes} min`);
+      // A timer that outlives the session should still stop what is playing
+      // later, so record the deadline alongside the other persisted state.
+      setSleepUntil(nextMode.until);
     },
     [flash],
   );
@@ -912,10 +1316,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     positionRef.current = Math.max(0, q[last].duration - 4);
     playingRef.current = true;
     setIsPlaying(true);
-    notify(true);
+    setPlayerSource(last, true);
+    engineRef.current?.seekTo(positionRef.current);
+    notify();
     mark('Previewing playlist handoff');
     flash('Handoff in a few seconds');
-  }, [flash, mark, notify]);
+  }, [flash, mark, notify, setPlayerSource]);
 
   const playNext = useCallback(
     (song: Song) => {
@@ -927,6 +1333,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const i = indexRef.current;
       q.splice(i + 1, 0, song);
       queueRef.current = q;
+      // While shuffled, the restore order is the pre-shuffle queue; append so
+      // switching shuffle off keeps the track instead of dropping it.
+      if (orderRef.current) orderRef.current = [...orderRef.current, song];
       setQueue(q);
       flash('Playing next');
     },
@@ -937,12 +1346,62 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     (song: Song) => {
       const q = [...queueRef.current, song];
       queueRef.current = q;
+      if (orderRef.current) orderRef.current = [...orderRef.current, song];
       setQueue(q);
       if (!sourceRef.current) setSource({ id: 'queue', name: 'Queue', kind: 'tracks' });
       flash('Added to queue');
     },
     [flash],
   );
+
+  const removeFromQueue = useCallback(
+    (at: number) => {
+      const q = queueRef.current;
+      if (at < 0 || at >= q.length || q.length <= 1) return;
+      const removingCurrent = at === indexRef.current;
+      const nextQ = q.filter((_, i) => i !== at);
+      const ni = removingCurrent
+        ? Math.min(indexRef.current, nextQ.length - 1)
+        : at < indexRef.current
+          ? indexRef.current - 1
+          : indexRef.current;
+      queueRef.current = nextQ;
+      indexRef.current = ni;
+      setQueue(nextQ);
+      setIndex(ni);
+      // `indexRef` now points at the new current row; the old code compared
+      // against the *updated* ref, so removing the current track never reloaded.
+      if (removingCurrent) setPlayerSource(ni, playingRef.current);
+      // Keep the un-shuffle restore order in step so "Shuffle off" does not
+      // resurrect the removed track.
+      const removed = q[at];
+      if (orderRef.current && removed) {
+        const kept = orderRef.current.filter((s) => s.id !== removed.id);
+        orderRef.current = kept.length ? kept : null;
+      }
+      flash('Removed from queue');
+    },
+    [flash, setPlayerSource],
+  );
+
+  const clearQueue = useCallback(() => {
+    if (!queueRef.current.length) return;
+    const wasPlaying = playingRef.current;
+    queueRef.current = [];
+    indexRef.current = 0;
+    playingRef.current = false;
+    positionRef.current = 0;
+    orderRef.current = null;
+    setQueue([]);
+    setIndex(0);
+    setIsPlaying(false);
+    setProgress(0);
+    // Stop the native player too, otherwise the loop keeps sounding after the
+    // queue view is empty and the mini player has disappeared.
+    engineRef.current?.pause();
+    engineRef.current?.clearLockScreen();
+    flash(wasPlaying ? 'Queue cleared · playback stopped' : 'Queue cleared');
+  }, [flash]);
 
   const subscribe = useCallback((fn: (pos: number) => void) => {
     listeners.current.add(fn);
@@ -977,28 +1436,56 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return [];
       }
       const synced = new Set(syncedIds);
-      return playlist.songIds.map(getSong).filter((s): s is Song => !!s && (s.origin === 'online' || synced.has(s.id)));
+      return playlist.songIds
+        .map((id) => {
+          const imported = importedTracks.find((t) => t.id === id);
+          if (imported) {
+            return {
+              id: imported.id,
+              title: imported.title,
+              artist: imported.artist,
+              album: imported.album,
+              albumId: 'imported',
+              duration: imported.duration,
+              artwork: '',
+              fallback: '#14121c',
+              genre: 'Local Files',
+              year: new Date(imported.at).getFullYear(),
+              origin: 'local' as const,
+              folder: 'imported',
+              fileUri: imported.uri,
+            } as Song;
+          }
+          return getSong(id);
+        })
+        .filter((s): s is Song => !!s && (s.origin === 'online' || !!s.fileUri || synced.has(s.id)));
     },
-    [downloads, favourites, playCounts, recents, syncedIds],
+    [downloads, favourites, importedTracks, playCounts, recents, syncedIds],
   );
 
   const value: PlayerApi = {
     hydrated,
     library,
     online: ONLINE_SONGS,
+    imported: importedSongs,
+    allSongs,
     playlists,
     favourites,
     downloads,
+    downloadMeta,
     inProgress,
+    importedCount: importedTracks.length,
     savedPlaylists,
     settings,
     queue,
     index,
     current,
     isPlaying,
+    isBuffering,
     shuffle,
     repeat,
     volume,
+    rate,
     screenOff,
     output,
     eqPreset,
@@ -1014,6 +1501,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     lastScan,
     playCounts,
     recents,
+    progress,
+    duration,
+    audioError,
     flash,
     updateSettings,
     playSong,
@@ -1022,12 +1512,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     next,
     prev,
     seekTo,
+    skipBy,
     toggleShuffle,
     cycleRepeat,
     setRepeatMode,
     toggleFavourite,
     isFav,
     setVolume,
+    setRate,
     setScreenOff,
     setOutput,
     setEq,
@@ -1046,9 +1538,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setSeeking,
     playNext,
     enqueue,
+    removeFromQueue,
+    clearQueue,
     subscribe,
     getPosition,
     clearHandoff: () => setHandoff(null),
+    addImported,
+    removeImported,
+    playPause: toggle,
   };
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
@@ -1060,6 +1557,7 @@ export function usePlayer() {
   return ctx;
 }
 
+/** Subscribe to the 100ms position ticker without re-rendering the whole tree. */
 export function usePlaybackPosition() {
   const { subscribe, getPosition, current } = usePlayer();
   const [pos, setPos] = useState(getPosition);
@@ -1069,3 +1567,4 @@ export function usePlaybackPosition() {
   }, [current?.id, getPosition, subscribe]);
   return pos;
 }
+

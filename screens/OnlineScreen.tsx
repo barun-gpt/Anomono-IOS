@@ -1,41 +1,57 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useMemo, useState } from 'react';
-import { FlatList, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { playlistArt } from '../lib/catalog';
 import { GENRES } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
-import type { RootStackParamList } from '../lib/types';
+import type { RootStackParamList, ScrollToTopRef, Song } from '../lib/types';
 import { SelectionBar } from '../components/SelectionBar';
 import { Cover, OptionRow, Pill, Press, SongRow, useDock } from '../components/ui';
 
-export function OnlineScreen() {
+export function OnlineScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
+  const listRef = useRef<FlatList<Song>>(null);
+  useEffect(() => {
+    if (!scrollTop) return;
+    scrollTop.current = () => listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    return () => {
+      scrollTop.current = null;
+    };
+  }, [scrollTop]);
   const { theme } = useTheme();
   const dock = useDock();
   const player = usePlayer();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [genre, setGenre] = useState('All');
   const charts = player.playlists.find((p) => p.id === 'global-chart');
+  const [offlineOnly, setOfflineOnly] = useState(false);
   const radios = player.playlists.filter((p) => p.kind === 'radio' || p.kind === 'online');
-  const songs = useMemo(
-    () => player.online.filter((s) => genre === 'All' || s.genre === genre),
-    [genre, player.online],
-  );
+  const songs = useMemo(() => {
+    let list = player.online.filter((s) => genre === 'All' || s.genre === genre);
+    if (offlineOnly) list = list.filter((s) => player.downloads.includes(s.id));
+    return list;
+  }, [genre, offlineOnly, player.downloads, player.online]);
 
   return (
     <FlatList
+      ref={listRef}
       style={{ flex: 1 }}
       data={songs}
       keyExtractor={(s) => s.id}
       contentContainerStyle={{ paddingBottom: dock.listPad, paddingHorizontal: 8 }}
+      refreshControl={<RefreshControl refreshing={player.syncing} onRefresh={() => player.startSync('refresh')} tintColor={theme.text} />}
       ListHeaderComponent={
         <View style={{ paddingBottom: 8 }}>
           <Press
             onPress={() => {
               if (!charts) return;
               const list = player.resolve(charts);
+              if (!list.length) {
+                player.flash('Chart is still loading');
+                return;
+              }
               player.playAll(list, { id: charts.id, name: charts.name, kind: charts.kind });
               nav.navigate('NowPlaying');
             }}
@@ -66,6 +82,7 @@ export function OnlineScreen() {
               {GENRES.map((g) => (
                 <Pill key={g} label={g} active={genre === g} onPress={() => setGenre(g)} />
               ))}
+              <Pill icon="cloud-download-outline" label="Downloaded" active={offlineOnly} onPress={() => setOfflineOnly((v) => !v)} />
             </OptionRow>
           </View>
           <SelectionBar songs={songs} />
@@ -78,6 +95,18 @@ export function OnlineScreen() {
           onPress={() => player.playSong(item, songs, { id: 'online', name: 'Online Music', kind: 'online' })}
         />
       )}
+      ListEmptyComponent={
+        <View style={{ padding: 28, alignItems: 'center' }}>
+          <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 17 }}>
+            {offlineOnly ? 'No downloads in this genre' : 'Nothing here yet'}
+          </Text>
+          <Text style={{ color: theme.textMute, textAlign: 'center', marginTop: 6, lineHeight: 20 }}>
+            {offlineOnly
+              ? 'Tap the download pill on a song to save it for offline play.'
+              : 'Try another genre, or turn off the Downloaded filter.'}
+          </Text>
+        </View>
+      }
     />
   );
 }

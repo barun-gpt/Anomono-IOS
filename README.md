@@ -1,0 +1,309 @@
+# Anomono — Music, in the round
+
+A design-faithful iOS music player built with Expo SDK 57 / React Native 0.86:
+glass chrome, arch-shaped artwork, a curved double-arc scrubber, themes, a
+screen-off bedside mode, playlists, an equalizer and lyrics.
+
+<p>
+  <em>Expo SDK 57 · React Native 0.86 · TypeScript · Expo Router-free (React Navigation native stack)</em>
+</p>
+
+---
+
+## Running it
+
+```bash
+npm install            # or: npm ci
+npm run ios            # Expo dev server + iOS simulator
+npm run web            # browser preview
+```
+
+Checks:
+
+```bash
+npm run typecheck      # tsc --noEmit
+npm run check          # typecheck + web build + boot smoke test + interaction test
+```
+
+## Getting an installable `.ipa`
+
+There are three supported routes — pick the one that matches your Apple setup.
+
+### 1. EAS Build (recommended, needs a free Expo account)
+
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest build --platform ios --profile preview
+```
+
+`eas.json` is configured with a `preview` profile (`distribution: internal`) that
+produces an ad-hoc installable `.ipa`. If your Apple Developer account is not
+connected yet, EAS will offer to register your iPhone's UDID
+(`eas device:create`) and generate the provisioning profile for you. Download
+the finished artefact from the build page and install it with Apple Configurator
+or by opening the install link on the iPhone.
+
+### 2. GitHub Actions (no Expo account, no Apple account)
+
+Two workflows ship with the repo:
+
+* **Checks** (`.github/workflows/checks.yml`) runs on every push/PR on Linux:
+  typecheck → iOS JS bundle → web bundle → boot test → UI interaction test →
+  native iOS project export. Its artifacts are
+  `ios-js-bundle` and `ios-native-project` (a pre-generated `ios/` Xcode
+  project — just run `pod install` and open `Anomono.xcworkspace`).
+* **iOS build** (`.github/workflows/ios-build.yml`) is a manual
+  (`workflow_dispatch`) macOS build. It runs `scripts/patch-ios-bundle.mjs`
+  after prebuild, which bakes the Release JS bundle into the app and removes
+  the Metro build phase — so the resulting `.ipa` launches on its own, with no
+  dev server or Wi-Fi. It produces:
+
+| Artifact | What it is | How to install |
+| --- | --- | --- |
+| `Anomono-simulator.zip` | Unsigned Release build for the iOS Simulator | Unzip, drag `Anomono.app` onto a booted simulator (Xcode ▸ Open Developer Tool ▸ Simulator) |
+| `Anomono-unsigned-ipa` | Unsigned device `.ipa` (`Payload/Anomono.app`) | Sign & install with **AltStore**, **Sideloadly**, **TrollStore** (on supported iOS) or Xcode |
+
+Start it from the repository's **Actions ▸ iOS build ▸ Run workflow** page.
+
+> A signed `.ipa` cannot be produced without *someone's* Apple credentials —
+> Apple's code-signing chain requires it. The two credential-free artifacts
+> above are the maximum that can be built automatically, and both are ready to
+> sign-and-install with AltStore/Sideloadly.
+
+An unsigned `.ipa` cannot be installed by tapping it in Safari — iOS requires a
+signature. AltStore/Sideloadly re-sign it with your free Apple ID (7-day
+certificate) or a paid developer certificate.
+
+### 3. Local Xcode build (Mac required)
+
+```bash
+npx expo prebuild --platform ios
+open ios/Anomono.xcworkspace
+# Select your team in Signing & Capabilities, plug in your iPhone, Run
+```
+
+`npm run build:ios` / `npm run build:ios:sim` wrap the EAS routes above.
+
+> The bundle identifier is `com.barun.anomono`. Change it in `app.json`
+> (`ios.bundleIdentifier`) if it collides with an identifier already registered
+> to your Apple team.
+
+---
+
+## Why the demo songs make sound
+
+The catalog is demo data, so the app ships **six royalty-free loops** generated
+procedurally by `scripts/generate-audio.mjs` (15 s each, 22.05 kHz mono WAV,
+~650 KB apiece). `lib/audio.ts` maps every catalog album to a loop and
+`lib/audioEngine.ts` keeps a wall-clock position for each (fictional) song
+length while the native player loops the loop. Result: play, pause, seek,
+±15 s, speed, volume, lock-screen controls and auto-advance all operate on real
+audio, and the progress bar spans the real song duration.
+
+You can add your own audio (MP3, M4A, WAV, FLAC, …) from
+**Sync → Import from Files**; imported files are copied into the app sandbox and
+play through the same engine. Downloads also persist a real offline copy.
+
+---
+
+## Bugs fixed in this pass
+
+Every file and line was reviewed. The following were real defects:
+
+### Fatal
+
+1. **App crashed on launch.** `ChromeProvider` (which renders `<Toast />`,
+   `<ScreenOff />` and five modals) was a *direct child* of `Stack.Navigator`.
+   React Navigation throws *“A navigator can only contain 'Screen', 'Group' or
+   'React.Fragment' as its direct children”*. The provider now wraps the
+   navigator (`App.tsx`).
+2. **`useNavigation()` outside a navigator.** The overflow menu and the shared
+   `StackHeader` called `useNavigation()` during render while mounted above the
+   `NavigationContainer`, which throws *“Couldn't find a navigation object”*.
+   Navigation is now resolved lazily on press.
+3. **No audio at all.** Nothing ever played: `isPlaying` was a 100 ms timer.
+   Added `expo-audio`, a real engine, bundled loops, background-audio config,
+   lock-screen metadata and audio-session setup.
+4. **`react-native-worklets` missing.** Reanimated 4 requires it as a peer;
+   Metro failed with *“Unable to resolve module react-native-worklets”*.
+
+### Broken UI
+
+5. **Literal `\u00b7` / `\u2026` / `\u2665` in 18 places** rendered as visible
+   “u00b7”, “u2026” text across Tracks, Now Playing, Downloads, Sync, the mini
+   player and the screen-off display. Replaced with real characters.
+6. **All 18 Inter font weights (≈6 MB) were bundled** even though four are used.
+   Each weight is now imported from its own subpath (bundle shrank by ~4.7 MB).
+7. **Downloads screen showed 4 MB of fake data** from `mbFor()` (a fabricated
+   bytes-per-minute estimate). It now reports the size of real downloaded files.
+8. **“Recently played” tile** built its queue from a pre-`useState` snapshot
+   (`player.recents`), so it could contain songs that were not in the tapped
+   list. It now uses the rendered list.
+9. **Now Playing could show a stale position** after relaunch (persisted
+   position restored without a matching player). Playback now always resumes at
+   a valid position and the queue is validated (`find` instead of trusting ids).
+10. **Screen Off showed `now - at` timestamps built with
+    `toLocaleTimeString([], …)`**, which is inconsistent on Hermes. Replaced
+    with a fixed 24-hour formatter (`clockLabel` / `timeLabel`).
+11. **Deleting a user playlist** used to be a single unguarded tap → now a
+    destructive confirmation, and the action is back in the UI (it had been lost
+    in a previous edit).
+12. **Playback Speed** did not exist despite a “Crossfade/EQ” indicator row;
+    added a 0.8×–2× sheet wired to the real player.
+
+### Logic
+
+13. **Sleep timer double-countdown.** A minutes-based timer was evaluated in the
+    100 ms tick *and* effectively re-armed on every sleep-state change. Now one
+    owner stops playback and clears the timer.
+14. **Queue shuffle lost `indexRef`.** Turning shuffle on reordered `queue` but
+    not the ref, so “next” jumped to a different song than the UI showed.
+15. **Repeat-one replayed the previous audio position** instead of restarting
+    the track (`setPlayerSource(..., true)`).
+16. **`toggle()` marked “Playing …” twice / pushed duplicate activity rows.**
+17. **`loadQueue` reset shuffle without clearing the restore order**, so
+    “unshuffle” could restore an unrelated queue.
+18. **Auto-sync re-ran on every launch** because the guard read a ref that had
+    not been hydrated yet. The guard now checks the hydrated library.
+19. **Persistence had no validation** — a corrupted `AsyncStorage` entry could
+    crash hydration (`userPlaylists` non-array, `eqGains` wrong length, …).
+    Every field is validated and sanitised.
+20. **`hydratedRef` was set in a mount effect** that could run before hydration
+    finished, letting an empty snapshot overwrite a good save file.
+21. **Search results were unordered**; now ranked by title → artist matches.
+22. **Online “Global Chart” Play** navigated to an empty Now Playing when the
+    chart resolved to nothing; now guarded with a toast.
+23. **`StackHeader` back button** crashed when there was no history (deep link,
+    restored state); now checks `canGoBack()`.
+24. **`DownloadsScreen` never surfaced download failures** — the new download
+    manager reports real success/failure and the screen lists both.
+25. **Download progress was fake.** A 100 ms timer walked a percentage to 95%
+    regardless of any I/O. It is now driven by the actual file copy, and the
+    store no longer invents a value of its own.
+26. **The seek/volume slider did not follow your finger.** Its thumb read the
+    playback position, which only updates 10×/s, so it snapped back mid-drag.
+    It now tracks the drag and commits on release; it is also a VoiceOver
+    "adjustable" control instead of an unlabelled view.
+27. **"Crossfade" and "Play with screen off" were decorative switches** with no
+    code behind them. Crossfade now fades the tail of a track and ramps the next
+    one in; the screen-off switch now controls background playback.
+28. **`package-lock.json` was out of sync**, so `npm ci` (and therefore any CI)
+    failed on a clean checkout. Regenerated and verified from a fresh clone.
+29. **The generated `.ipa` would have launched to a red screen.** Expo's
+    prebuild project runs Metro in the Release build phase, and an unsigned
+    archive built elsewhere has no JS. `scripts/patch-ios-bundle.mjs` embeds the
+    bundle and removes the phase (verified against a real prebuild).
+30. **EQ copy claimed a double-tap** that was never implemented; the label
+    control now resets the band with a proper accessibility label, and the web
+    build states that its EQ is preview-only.
+31. **The "Output" picker was fake** — tapping AirPods flashed "Playing on
+    AirPods Pro" and changed nothing (iOS owns routing; apps cannot pick a
+    device). It is now an honest indicator with instructions for Control
+    Center's AirPlay picker.
+32. **Sync promised to watch Music, Chrome, WhatsApp and Telegram folders.**
+    iOS sandboxing makes that impossible, and the "scan" only walked a bundled
+    demo catalog. Copy now says exactly that, and the Files import button is on
+    the same row so the real path is one tap away.
+33. **`app.json` requested microphone and Apple Music access** for features the
+    app does not have — an App Review rejection and a surprising prompt. Both
+    usage strings are gone; `expo-audio`'s microphone permission is disabled.
+34. **The native splash disappeared before the JS bundle painted**, leaving a
+    plain colour flash. Splash is now held with `expo-splash-screen` until the
+    first frame is ready.
+35. **Tapping the tab you are already on did nothing.** iOS apps scroll that
+    tab's list back to the top; all three tabs now do.
+36. **Removing the *currently playing* track from the queue never reloaded the
+    audio** — the guard compared against the already-updated index. It now
+    advances to the next track properly.
+37. **Queue edits corrupted shuffle.** Adding, removing or reordering while
+    shuffled left the "restore order" stale, so turning shuffle off could bring
+    back deleted songs or drop newly added ones. All queue mutations now keep
+    both orders in sync.
+38. **Clearing the queue kept the audio loop playing** with no mini player to
+    stop it. It now pauses the engine and clears lock-screen controls.
+39. **"Add songs" let you select songs already in the playlist**, so an "Add 3"
+    button could add nothing. Those rows are now disabled and labelled.
+40. **Copy still promised to read Chrome, WhatsApp and Telegram folders** in six
+    more places after the sync rewrite, and the search placeholder advertised
+    "Chrome finds". All rewritten to describe what the app actually does.
+41. **The tab bar used `accessibilityRole="tab"` with no label or tablist**, so
+    VoiceOver announced three unnamed controls. Now labelled buttons inside a
+    tablist, with a hint on the active one.
+42. **The back arrow could become a dead end** when a screen was restored
+    without history; it now falls back to the main shell.
+43. **A minutes-based sleep timer vanished on relaunch** — the deadline was
+    never persisted, so the app either forgot it or, worse, the countdown was
+    re-armed from scratch. The deadline is now stored and the remaining time is
+    restored after a cold start.
+44. **Lock-screen and headphone play/pause desynced the whole player.** The UI
+    kept showing "playing" while native audio had stopped, and the wall-clock
+    progress bar kept running. `expo-audio` has no remote-command callback, so
+    the engine now watches `playbackStatusUpdate` for transitions it did not
+    issue and mirrors them back into the UI.
+45. **Imported songs requested artwork at an empty URI.** `source={{ uri: '' }}`
+    fires a failing image request per row (and a stray page request on web);
+    covers now render the gradient fallback when there is no artwork.
+46. **`components/PlayerArt.tsx` was 203 lines of dead code** (an older circular
+    seek control never imported by any screen). Deleted.
+47. **Haptics only ever tapped.** Downloads and imports now give a success
+    haptic, which is how iOS confirms a completed save.
+48. **Every navigating row in the overflow menu was dead.** The overlays render
+    above the navigator, so the `NavigationContext` they read was always null:
+    Downloads, Equalizer, Sync, Add-to-Playlist, Go to Album and Sort Tracks all
+    silently did nothing. Replaced with React Navigation's
+    `createNavigationContainerRef`, and `npm run e2e` now asserts that tapping
+    Equalizer really changes the screen.
+49. **Removing an imported song never deleted its file**, so every import left an
+    orphan in `Documents/imports` forever. Removal now reclaims the bytes and
+    also drops the song from favourites.
+50. **Imported songs disappeared from the queue after a relaunch** — the restored
+    queue was resolved against the static catalog only. It now includes imported
+    tracks, via one shared `importedToSong` helper that replaced four copies.
+
+## Features added
+
+- **Real playback engine** (play/pause/seek/±15 s/speed/volume) with
+  background audio, lock-screen metadata and interruption handling.
+- **Import local music** from the Files app / iCloud / Chrome downloads
+  (`expo-document-picker` + `expo-file-system`), persisted in the sandbox.
+- **Real downloads** with progress, failure reporting, removal and byte sizes.
+- **Queue management**: remove a track, clear the queue, “Play Next” /
+  “Add to Queue” from the overflow menu, queue view shows the current row.
+- **Settings sheet** (haptics, background playback, auto-sync, auto-switch,
+  crossfade, storage summary, about).
+- **Playback-speed sheet** and speed state persisted.
+- **Search improvements**: scope chips (All/Title/Artist/Album), result ranking,
+  clear button, helpful empty states.
+- **Online screen**: “Downloaded only” filter, pull-to-refresh, empty states.
+- **Equalizer**: reset-curve button, per-band reset, custom preset badge.
+- **Playlist detail**: total duration, searchable “Add songs”, queue action.
+- **CI**: `.github/workflows/ios-build.yml` (typecheck, JS bundle, simulator
+  build artefact, unsigned `.ipa` artefact), plus `npm run check` locally.
+- **Boot + interaction tests** that run the real bundle in jsdom
+  (`scripts/smoke-test.mjs`, `scripts/e2e-web.mjs`) — these caught bugs 1 and 2.
+- **`.gitignore`** (the repo had none — `node_modules/` would have been
+  committed) and a working `eas.json` with development/preview/production.
+
+## Project layout
+
+```
+App.tsx                 providers, splash, navigation
+components/             chrome (menus/sheets/toast/screen-off), ui kit, tab bar
+lib/
+  player.tsx            player store (queue, favourites, playlists, sleep, …)
+  audioEngine.ts        expo-audio wrapper + wall-clock position
+  audio.ts             song → bundled loop mapping
+  catalog.ts            demo catalog, folders, lyrics
+  downloads.ts          persistent download / import files
+  eq.ts, format.ts, haptics.ts, selection.tsx, theme.tsx, types.ts
+screens/                Tracks, Playlists, Online, Now Playing, Search, …
+scripts/
+  generate-audio.mjs    regenerates assets/audio/loop-*.wav
+  smoke-test.mjs        boot test (jsdom)
+  e2e-web.mjs           interaction test (jsdom)
+```
+
+## Licence
+
+MIT — see `LICENSE`. Demo audio is generated by this repository and is free to
+use; Unsplash artwork URLs remain subject to the Unsplash licence.
