@@ -55,7 +55,7 @@ export function SearchScreen() {
           <TextInput
             value={q}
             onChangeText={setQ}
-            placeholder="Songs, artists, Chrome finds"
+            placeholder="Songs, artists, albums"
             placeholderTextColor={theme.textMute}
             autoFocus
             autoCapitalize="none"

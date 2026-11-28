@@ -223,6 +223,14 @@ Every file and line was reviewed. The following were real defects:
     stop it. It now pauses the engine and clears lock-screen controls.
 39. **"Add songs" let you select songs already in the playlist**, so an "Add 3"
     button could add nothing. Those rows are now disabled and labelled.
+40. **Copy still promised to read Chrome, WhatsApp and Telegram folders** in six
+    more places after the sync rewrite, and the search placeholder advertised
+    "Chrome finds". All rewritten to describe what the app actually does.
+41. **The tab bar used `accessibilityRole="tab"` with no label or tablist**, so
+    VoiceOver announced three unnamed controls. Now labelled buttons inside a
+    tablist, with a hint on the active one.
+42. **The back arrow could become a dead end** when a screen was restored
+    without history; it now falls back to the main shell.
 
 ## Features added
 

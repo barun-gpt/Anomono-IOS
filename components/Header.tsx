@@ -19,7 +19,13 @@ export function StackHeader({ title }: { title: string }) {
       <GlassIcon
         name="chevron-back"
         onPress={() => {
-          if (nav?.canGoBack()) nav.goBack();
+          if (nav?.canGoBack()) {
+            nav.goBack();
+          } else if (nav) {
+            // Reached by a deep link or restored state: still get the user out
+            // instead of leaving a dead-looking back arrow.
+            nav.navigate('Main' as never);
+          }
         }}
         label="Back"
       />

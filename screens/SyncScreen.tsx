@@ -71,8 +71,8 @@ export function SyncScreen() {
         </Text>
         <View style={{ marginTop: 16, backgroundColor: theme.card, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 16 }}>Automatic sync</Text>
-            <Text style={{ color: theme.textMute, marginTop: 3, fontSize: 13 }}>Scan on launch and whenever you pull to refresh</Text>
+            <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 16 }}>Demo library</Text>
+            <Text style={{ color: theme.textMute, marginTop: 3, fontSize: 13 }}>Fill Tracks with the bundled sample catalog on launch</Text>
           </View>
           <Switch value={player.settings.autoSync} onValueChange={(v) => player.updateSettings({ autoSync: v })} trackColor={{ false: theme.divider, true: theme.accent }} thumbColor="#fff" />
         </View>
@@ -92,7 +92,7 @@ export function SyncScreen() {
             <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 16 }}>Import from Files</Text>
           </View>
           <Text style={{ color: theme.textMute, fontSize: 13, marginTop: 6, lineHeight: 19 }}>
-            Pick any audio from iCloud Drive, Chrome downloads, Voice Memos or a USB drive. Files are copied into Anomono, so they keep playing offline.
+            Pick any audio from iCloud Drive, On My iPhone, a browser download saved to Files, or a USB drive. Files are copied into Anomono, so they keep playing offline.
           </Text>
           <View style={{ marginTop: 12, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
             <Pill icon={importing ? 'hourglass-outline' : 'cloud-upload-outline'} label={importing ? 'Importing' : 'Choose files'} active onPress={importFiles} />

@@ -37,7 +37,7 @@ export function NowPlayingScreen() {
       <View style={{ flex: 1, backgroundColor: theme.bg, paddingTop: insets.top + 12, paddingHorizontal: 20 }}>
         <GlassIcon name="chevron-back" onPress={close} label="Back" />
         <Text style={{ color: theme.text, fontFamily: font.bold, fontSize: 28, marginTop: 24 }}>Nothing playing</Text>
-        <Text style={{ color: theme.textMute, marginTop: 8 }}>Pick a track, or sync songs from Chrome and Music.</Text>
+        <Text style={{ color: theme.textMute, marginTop: 8 }}>Pick a track from Tracks, or import audio from the Files app in Sync.</Text>
       </View>
     );
   }

@@ -135,7 +135,7 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
         <EmptyState
           icon={favOnly ? 'heart-outline' : 'sync'}
           title={favOnly ? 'No favourites yet' : player.syncing ? 'Scanning your iPhone' : 'Nothing synced'}
-          body={favOnly ? 'Tap the heart on any song. Favourites stay on this phone.' : 'Anomono is looking through Music, Chrome, Downloads, Files, WhatsApp, and every audio folder. You can also import your own files.'}
+          body={favOnly ? 'Tap the heart on any song. Favourites stay on this phone.' : 'Nothing in the library yet. Tap Refresh demo library, or import audio from the Files app in Sync.'}
           action={favOnly ? undefined : 'Sync local songs'}
           onAction={favOnly ? undefined : () => nav.navigate('Sync')}
         />

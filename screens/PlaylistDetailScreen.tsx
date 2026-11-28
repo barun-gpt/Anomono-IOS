@@ -100,7 +100,7 @@ export function PlaylistDetailScreen() {
             ) : null}
           </View>
         )}
-        ListEmptyComponent={<EmptyState icon="musical-notes-outline" title="No songs" body="Add songs, or wait for sync to finish." />}
+        ListEmptyComponent={<EmptyState icon="musical-notes-outline" title="No songs" body="Add songs from your library, or import audio from the Files app." />}
       />
       <Modal visible={adding} animationType="slide" onRequestClose={() => setAdding(false)}>
         <View style={{ flex: 1, backgroundColor: theme.bg, paddingTop: insets.top + 12 }}>

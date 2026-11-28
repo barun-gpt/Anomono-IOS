@@ -176,7 +176,7 @@ function OverflowMenu({
       <Animated.View style={[{ position: 'absolute', top: insets.top + 78, right: 16, width: 292 }, anim]}>
         <Glass radius={22} intensity={70} float style={{ paddingVertical: 6 }}>
           <MenuRow icon="cloud-download-outline" label="Downloads" detail={String(player.downloads.length)} onPress={() => go(() => nav.navigate('Downloads'))} />
-          <MenuRow icon="sync" label="Sync Local Songs" detail={player.settings.autoSync ? 'Auto' : 'Off'} onPress={() => go(() => nav.navigate('Sync'))} />
+          <MenuRow icon="folder-open-outline" label="Import local music" detail={String(player.importedCount)} onPress={() => go(() => nav.navigate('Sync'))} />
           <MenuRow icon="speedometer-outline" label="Playback Speed" detail={`${player.rate}x`} onPress={onRate} />
           <MenuRow icon="color-palette-outline" label="Themes" detail={theme.name} onPress={onThemes} />
           <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 4 }} />
@@ -388,7 +388,7 @@ function PlaybackSheet({ visible, onClose }: { visible: boolean; onClose: () => 
   return (
     <Sheet visible={visible} onClose={onClose} title="Playback">
       <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20, gap: 4 }}>
-        <Toggle label="Auto-sync local music" detail="Music, Chrome, Downloads, Files, and every folder" value={player.settings.autoSync} onChange={(v) => player.updateSettings({ autoSync: v })} />
+        <Toggle label="Load demo library on launch" detail="Fills Tracks with the bundled sample catalog" value={player.settings.autoSync} onChange={(v) => player.updateSettings({ autoSync: v })} />
         <Toggle label="Play with screen off" detail="Songs advance while the display is asleep" value={player.settings.playInBackground} onChange={(v) => player.updateSettings({ playInBackground: v })} />
         <Toggle label="Auto-switch playlist" detail="When one ends — including with the screen off" value={player.settings.autoNextPlaylist} onChange={(v) => player.updateSettings({ autoNextPlaylist: v })} />
         <Toggle label="Crossfade" detail="Fade the last 2 seconds into the next song" value={player.settings.crossfade} onChange={(v) => player.updateSettings({ crossfade: v })} />
@@ -452,8 +452,8 @@ function SettingsSheet({ visible, onClose }: { visible: boolean; onClose: () => 
           onChange={(v) => player.updateSettings({ playInBackground: v })}
         />
         <Toggle
-          label="Auto-sync local music"
-          detail="Scan Music, Chrome, Downloads, Files and more on launch"
+          label="Load demo library on launch"
+          detail="Fills Tracks with the bundled sample catalog"
           value={player.settings.autoSync}
           onChange={(v) => player.updateSettings({ autoSync: v })}
         />
