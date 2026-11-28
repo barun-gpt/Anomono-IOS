@@ -18,6 +18,18 @@ export type SortMode = 'added' | 'title' | 'artist' | 'duration';
 
 export type OutputId = 'iphone' | 'airpods' | 'homepod' | 'carplay' | 'bluetooth';
 
+export type DownloadStatus = 'downloading' | 'downloaded' | 'failed';
+
+export interface DownloadEntry {
+  id: string;
+  status: DownloadStatus;
+  /** Local file uri once the download finished. */
+  uri?: string;
+  bytes?: number;
+  error?: string;
+  at: number;
+}
+
 export interface Song {
   id: string;
   title: string;
@@ -34,6 +46,8 @@ export interface Song {
   wave?: 1 | 2;
   mood?: 'neon';
   explicit?: boolean;
+  /** Local file uri for songs the user imported from Files / iCloud / Chrome. */
+  fileUri?: string;
 }
 
 export interface Playlist {
@@ -57,6 +71,8 @@ export interface Settings {
   autoNextPlaylist: boolean;
   crossfade: boolean;
   sort: SortMode;
+  /** Haptic feedback on taps and long presses. */
+  haptics: boolean;
 }
 
 export interface Activity {

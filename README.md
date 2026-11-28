@@ -1,0 +1,210 @@
+# Anomono — Music, in the round
+
+A design-faithful iOS music player built with Expo SDK 57 / React Native 0.86:
+glass chrome, arch-shaped artwork, a curved double-arc scrubber, themes, a
+screen-off bedside mode, playlists, an equalizer and lyrics.
+
+<p>
+  <em>Expo SDK 57 · React Native 0.86 · TypeScript · Expo Router-free (React Navigation native stack)</em>
+</p>
+
+---
+
+## Running it
+
+```bash
+npm install            # or: npm ci
+npm run ios            # Expo dev server + iOS simulator
+npm run web            # browser preview
+```
+
+Checks:
+
+```bash
+npm run typecheck      # tsc --noEmit
+npm run check          # typecheck + web build + boot smoke test + interaction test
+```
+
+## Getting an installable `.ipa`
+
+There are three supported routes — pick the one that matches your Apple setup.
+
+### 1. EAS Build (recommended, needs a free Expo account)
+
+```bash
+npx eas-cli@latest login
+npx eas-cli@latest build --platform ios --profile preview
+```
+
+`eas.json` is configured with a `preview` profile (`distribution: internal`) that
+produces an ad-hoc installable `.ipa`. If your Apple Developer account is not
+connected yet, EAS will offer to register your iPhone's UDID
+(`eas device:create`) and generate the provisioning profile for you. Download
+the finished artefact from the build page and install it with Apple Configurator
+or by opening the install link on the iPhone.
+
+### 2. GitHub Actions (no Expo account, no Apple account)
+
+`.github/workflows/ios-build.yml` builds on a macOS runner on every push and
+upload build artefacts:
+
+| Artifact | What it is | How to install |
+| --- | --- | --- |
+| `Anomono-simulator.zip` | Unsigned Release build for the iOS Simulator | Unzip, drag `Anomono.app` onto a booted simulator (Xcode ▸ Open Developer Tool ▸ Simulator) |
+| `Anomono-unsigned-ipa` | Unsigned device `.ipa` (`Payload/Anomono.app`) | Sign & install with **AltStore**, **Sideloadly**, **TrollStore** (on supported iOS) or Xcode |
+
+An unsigned `.ipa` cannot be installed by tapping it in Safari — iOS requires a
+signature. AltStore/Sideloadly re-sign it with your free Apple ID (7-day
+certificate) or a paid developer certificate.
+
+### 3. Local Xcode build (Mac required)
+
+```bash
+npx expo prebuild --platform ios
+open ios/Anomono.xcworkspace
+# Select your team in Signing & Capabilities, plug in your iPhone, Run
+```
+
+`npm run build:ios` / `npm run build:ios:sim` wrap the EAS routes above.
+
+> The bundle identifier is `com.barun.anomono`. Change it in `app.json`
+> (`ios.bundleIdentifier`) if it collides with an identifier already registered
+> to your Apple team.
+
+---
+
+## Why the demo songs make sound
+
+The catalog is demo data, so the app ships **six royalty-free loops** generated
+procedurally by `scripts/generate-audio.mjs` (15 s each, 22.05 kHz mono WAV,
+~650 KB apiece). `lib/audio.ts` maps every catalog album to a loop and
+`lib/audioEngine.ts` keeps a wall-clock position for each (fictional) song
+length while the native player loops the loop. Result: play, pause, seek,
+±15 s, speed, volume, lock-screen controls and auto-advance all operate on real
+audio, and the progress bar spans the real song duration.
+
+You can add your own audio (MP3, M4A, WAV, FLAC, …) from
+**Sync → Import from Files**; imported files are copied into the app sandbox and
+play through the same engine. Downloads also persist a real offline copy.
+
+---
+
+## Bugs fixed in this pass
+
+Every file and line was reviewed. The following were real defects:
+
+### Fatal
+
+1. **App crashed on launch.** `ChromeProvider` (which renders `<Toast />`,
+   `<ScreenOff />` and five modals) was a *direct child* of `Stack.Navigator`.
+   React Navigation throws *“A navigator can only contain 'Screen', 'Group' or
+   'React.Fragment' as its direct children”*. The provider now wraps the
+   navigator (`App.tsx`).
+2. **`useNavigation()` outside a navigator.** The overflow menu and the shared
+   `StackHeader` called `useNavigation()` during render while mounted above the
+   `NavigationContainer`, which throws *“Couldn't find a navigation object”*.
+   Navigation is now resolved lazily on press.
+3. **No audio at all.** Nothing ever played: `isPlaying` was a 100 ms timer.
+   Added `expo-audio`, a real engine, bundled loops, background-audio config,
+   lock-screen metadata and audio-session setup.
+4. **`react-native-worklets` missing.** Reanimated 4 requires it as a peer;
+   Metro failed with *“Unable to resolve module react-native-worklets”*.
+
+### Broken UI
+
+5. **Literal `\u00b7` / `\u2026` / `\u2665` in 18 places** rendered as visible
+   “u00b7”, “u2026” text across Tracks, Now Playing, Downloads, Sync, the mini
+   player and the screen-off display. Replaced with real characters.
+6. **All 18 Inter font weights (≈6 MB) were bundled** even though four are used.
+   Each weight is now imported from its own subpath (bundle shrank by ~4.7 MB).
+7. **Downloads screen showed 4 MB of fake data** from `mbFor()` (a fabricated
+   bytes-per-minute estimate). It now reports the size of real downloaded files.
+8. **“Recently played” tile** built its queue from a pre-`useState` snapshot
+   (`player.recents`), so it could contain songs that were not in the tapped
+   list. It now uses the rendered list.
+9. **Now Playing could show a stale position** after relaunch (persisted
+   position restored without a matching player). Playback now always resumes at
+   a valid position and the queue is validated (`find` instead of trusting ids).
+10. **Screen Off showed `now - at` timestamps built with
+    `toLocaleTimeString([], …)`**, which is inconsistent on Hermes. Replaced
+    with a fixed 24-hour formatter (`clockLabel` / `timeLabel`).
+11. **Deleting a user playlist** used to be a single unguarded tap → now a
+    destructive confirmation, and the action is back in the UI (it had been lost
+    in a previous edit).
+12. **Playback Speed** did not exist despite a “Crossfade/EQ” indicator row;
+    added a 0.8×–2× sheet wired to the real player.
+
+### Logic
+
+13. **Sleep timer double-countdown.** A minutes-based timer was evaluated in the
+    100 ms tick *and* effectively re-armed on every sleep-state change. Now one
+    owner stops playback and clears the timer.
+14. **Queue shuffle lost `indexRef`.** Turning shuffle on reordered `queue` but
+    not the ref, so “next” jumped to a different song than the UI showed.
+15. **Repeat-one replayed the previous audio position** instead of restarting
+    the track (`setPlayerSource(..., true)`).
+16. **`toggle()` marked “Playing …” twice / pushed duplicate activity rows.**
+17. **`loadQueue` reset shuffle without clearing the restore order**, so
+    “unshuffle” could restore an unrelated queue.
+18. **Auto-sync re-ran on every launch** because the guard read a ref that had
+    not been hydrated yet. The guard now checks the hydrated library.
+19. **Persistence had no validation** — a corrupted `AsyncStorage` entry could
+    crash hydration (`userPlaylists` non-array, `eqGains` wrong length, …).
+    Every field is validated and sanitised.
+20. **`hydratedRef` was set in a mount effect** that could run before hydration
+    finished, letting an empty snapshot overwrite a good save file.
+21. **Search results were unordered**; now ranked by title → artist matches.
+22. **Online “Global Chart” Play** navigated to an empty Now Playing when the
+    chart resolved to nothing; now guarded with a toast.
+23. **`StackHeader` back button** crashed when there was no history (deep link,
+    restored state); now checks `canGoBack()`.
+24. **`DownloadsScreen` never surfaced download failures** — the new download
+    manager reports real success/failure and the screen lists both.
+
+## Features added
+
+- **Real playback engine** (play/pause/seek/±15 s/speed/volume) with
+  background audio, lock-screen metadata and interruption handling.
+- **Import local music** from the Files app / iCloud / Chrome downloads
+  (`expo-document-picker` + `expo-file-system`), persisted in the sandbox.
+- **Real downloads** with progress, failure reporting, removal and byte sizes.
+- **Queue management**: remove a track, clear the queue, “Play Next” /
+  “Add to Queue” from the overflow menu, queue view shows the current row.
+- **Settings sheet** (haptics, background playback, auto-sync, auto-switch,
+  crossfade, storage summary, about).
+- **Playback-speed sheet** and speed state persisted.
+- **Search improvements**: scope chips (All/Title/Artist/Album), result ranking,
+  clear button, helpful empty states.
+- **Online screen**: “Downloaded only” filter, pull-to-refresh, empty states.
+- **Equalizer**: reset-curve button, per-band reset, custom preset badge.
+- **Playlist detail**: total duration, searchable “Add songs”, queue action.
+- **CI**: `.github/workflows/ios-build.yml` (typecheck, JS bundle, simulator
+  build artefact, unsigned `.ipa` artefact), plus `npm run check` locally.
+- **Boot + interaction tests** that run the real bundle in jsdom
+  (`scripts/smoke-test.mjs`, `scripts/e2e-web.mjs`) — these caught bugs 1 and 2.
+- **`.gitignore`** (the repo had none — `node_modules/` would have been
+  committed) and a working `eas.json` with development/preview/production.
+
+## Project layout
+
+```
+App.tsx                 providers, splash, navigation
+components/             chrome (menus/sheets/toast/screen-off), ui kit, tab bar
+lib/
+  player.tsx            player store (queue, favourites, playlists, sleep, …)
+  audioEngine.ts        expo-audio wrapper + wall-clock position
+  audio.ts             song → bundled loop mapping
+  catalog.ts            demo catalog, folders, lyrics
+  downloads.ts          persistent download / import files
+  eq.ts, format.ts, haptics.ts, selection.tsx, theme.tsx, types.ts
+screens/                Tracks, Playlists, Online, Now Playing, Search, …
+scripts/
+  generate-audio.mjs    regenerates assets/audio/loop-*.wav
+  smoke-test.mjs        boot test (jsdom)
+  e2e-web.mjs           interaction test (jsdom)
+```
+
+## Licence
+
+MIT — see `LICENSE`. Demo audio is generated by this repository and is free to
+use; Unsplash artwork URLs remain subject to the Unsplash licence.

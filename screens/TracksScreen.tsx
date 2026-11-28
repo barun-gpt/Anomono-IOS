@@ -28,9 +28,12 @@ export function TracksScreen() {
     return list;
   }, [favOnly, player.favourites, player.library, player.settings.sort]);
 
-  const hero = player.current ?? getSong('s-badguy');
+  const hero = player.current ?? player.library[0] ?? getSong('s-badguy');
   const neon = player.playlists.find((p) => p.id === 'neon-hour');
-  const recentSongs = player.recents.map(getSong).filter((s): s is Song => !!s).slice(0, 8);
+  const recentSongs = player.recents
+    .map((id) => player.allSongs.find((s) => s.id === id) ?? getSong(id))
+    .filter((s): s is Song => !!s)
+    .slice(0, 8);
 
   const playVisible = (shuf = false) => {
     if (!data.length) {
@@ -67,7 +70,7 @@ export function TracksScreen() {
                 }
                 const songs = neon ? player.resolve(neon) : [];
                 if (!songs.length) {
-                  player.flash('Syncing Neon Hour from Music\u2026');
+                  player.flash('Syncing Neon Hour from Music…');
                   return;
                 }
                 player.playAll(songs, { id: 'neon-hour', name: 'Neon Hour', kind: 'album' });
@@ -78,7 +81,7 @@ export function TracksScreen() {
               <View style={{ alignItems: 'center', marginBottom: 8 }}>
                 <ArchCover song={hero} width={artW} titleSize={18} />
                 <Text style={{ color: theme.textMute, fontFamily: font.medium, fontSize: 12, marginTop: 10 }}>
-                  {player.isPlaying ? 'Now spinning' : 'Featured \u00b7 Neon Hour'}
+                  {player.isPlaying ? 'Now spinning' : 'Featured · Neon Hour'}
                 </Text>
               </View>
             </Press>
@@ -123,7 +126,7 @@ export function TracksScreen() {
         <EmptyState
           icon={favOnly ? 'heart-outline' : 'sync'}
           title={favOnly ? 'No favourites yet' : player.syncing ? 'Scanning your iPhone' : 'Nothing synced'}
-          body={favOnly ? 'Tap the heart on any song. Favourites stay on this phone.' : 'Anomono is looking through Music, Chrome, Downloads, Files, WhatsApp, and every audio folder.'}
+          body={favOnly ? 'Tap the heart on any song. Favourites stay on this phone.' : 'Anomono is looking through Music, Chrome, Downloads, Files, WhatsApp, and every audio folder. You can also import your own files.'}
           action={favOnly ? undefined : 'Sync local songs'}
           onAction={favOnly ? undefined : () => nav.navigate('Sync')}
         />

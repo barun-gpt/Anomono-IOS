@@ -1,0 +1,232 @@
+import { createAudioPlayer, type AudioMetadata, type AudioPlayer } from 'expo-audio';
+import { LOOPS } from './audio';
+
+export type ResolvableSource = string;
+
+export interface EngineSnapshot {
+  buffering: boolean;
+  error: string | null;
+}
+
+interface EngineOptions {
+  /** Fired ~10x/s with the real track position (seconds) and track duration. */
+  onProgress: (position: number, duration: number) => void;
+  /** Fired when the track reaches its (catalog) duration. */
+  onEnded: () => void;
+  /** Fired when buffering/error state changes. */
+  onStatus: (snapshot: EngineSnapshot) => void;
+}
+
+/** Fallback length used before the native player has reported its duration. */
+const ASSUMED_LOOP_SECONDS = 15;
+
+/**
+ * React-free wrapper around `expo-audio`'s imperative `createAudioPlayer`.
+ *
+ * The demo catalog maps every song onto one of six short bundled loops
+ * (`lib/audio.ts`). Those loops are shorter than the fictional song durations,
+ * so the native player loops the loop while this engine keeps a wall-clock
+ * position that drives the progress bar, seeking and auto-advance.
+ */
+export class AudioEngine {
+  private player: AudioPlayer | null = null;
+  private wanted = false;
+  private volume = 0.85;
+  private rate = 1;
+  private trackDuration = 0;
+  private pos = 0;
+  private lastTick = Date.now();
+  private lastReported = -1;
+  private ticker: ReturnType<typeof setInterval> | null = null;
+  private muted = false;
+  private readonly opts: EngineOptions;
+  private readonly onNativeStatus = (status: {
+    didJustFinish?: boolean;
+    isBuffering?: boolean;
+    error?: string | null;
+  }) => {
+    this.opts.onStatus({ buffering: !!status.isBuffering, error: status.error ?? null });
+  };
+
+  constructor(opts: EngineOptions) {
+    this.opts = opts;
+    this.ticker = setInterval(() => this.tick(), 100);
+  }
+
+  private ensurePlayer(): AudioPlayer {
+    if (!this.player) {
+      this.player = createAudioPlayer(null, { updateInterval: 400, keepAudioSessionActive: true });
+      this.player.addListener('playbackStatusUpdate', this.onNativeStatus);
+    }
+    return this.player;
+  }
+
+  private toNativeSource(source: ResolvableSource) {
+    if (source.startsWith('file://') || source.startsWith('http') || source.startsWith('content://')) {
+      return source;
+    }
+    const idx = Number(source);
+    return Number.isInteger(idx) && LOOPS[idx] ? LOOPS[idx] : LOOPS[0];
+  }
+
+  /**
+   * Point the player at a new source.
+   * @param source   loop index (`"2"`) or a `file://` / `https://` uri
+   * @param autoplay start immediately
+   * @param duration catalog length of the track (seconds)
+   */
+  load(source: ResolvableSource, autoplay: boolean, duration: number) {
+    this.trackDuration = Math.max(0, duration);
+    this.pos = 0;
+    this.lastReported = -1;
+    this.wanted = autoplay;
+    const player = this.ensurePlayer();
+    try {
+      player.replace(this.toNativeSource(source));
+      player.loop = true;
+      player.volume = this.volume;
+      player.muted = this.muted;
+      player.setPlaybackRate(this.rate, 'medium');
+    } catch {
+      /* the native side is gone; the next load will recreate it */
+    }
+    this.lastTick = Date.now();
+    if (autoplay) {
+      try {
+        player.play();
+      } catch {}
+    } else {
+      try {
+        player.pause();
+      } catch {}
+    }
+    this.opts.onProgress(0, this.trackDuration);
+  }
+
+  play() {
+    if (!this.player) return;
+    this.wanted = true;
+    this.lastTick = Date.now();
+    try {
+      this.player.play();
+    } catch {}
+  }
+
+  pause() {
+    this.wanted = false;
+    try {
+      this.player?.pause();
+    } catch {}
+  }
+
+  seekTo(seconds: number) {
+    const max = this.trackDuration > 0 ? this.trackDuration : Math.max(0, seconds);
+    this.pos = Math.min(Math.max(0, seconds), max);
+    const loopLength = this.loopLength();
+    try {
+      void this.player?.seekTo(loopLength > 0 ? this.pos % loopLength : 0).catch(() => {});
+    } catch {}
+    this.lastTick = Date.now();
+    this.lastReported = this.pos;
+    this.opts.onProgress(this.pos, this.trackDuration);
+  }
+
+  skipBy(delta: number) {
+    this.seekTo(this.pos + delta);
+  }
+
+  setVolume(v: number) {
+    this.volume = Math.min(1, Math.max(0, v));
+    if (this.player) {
+      try {
+        this.player.volume = this.volume;
+      } catch {}
+    }
+  }
+
+  setMuted(muted: boolean) {
+    this.muted = muted;
+    if (this.player) {
+      try {
+        this.player.muted = muted;
+      } catch {}
+    }
+  }
+
+  setRate(r: number) {
+    this.rate = Math.min(2, Math.max(0.5, r));
+    try {
+      this.player?.setPlaybackRate(this.rate, 'medium');
+    } catch {}
+  }
+
+  /** Lock screen / Control Center / headphone remote metadata. */
+  setNowPlaying(meta: AudioMetadata) {
+    try {
+      this.player?.setActiveForLockScreen(true, meta);
+    } catch {}
+  }
+
+  clearLockScreen() {
+    try {
+      this.player?.clearLockScreenControls();
+    } catch {}
+  }
+
+  private loopLength() {
+    const d = this.player?.duration;
+    return d && Number.isFinite(d) && d > 0.5 ? d : ASSUMED_LOOP_SECONDS;
+  }
+
+  private tick() {
+    if (!this.wanted) {
+      this.lastTick = Date.now();
+      return;
+    }
+    const now = Date.now();
+    const dt = Math.min(0.6, Math.max(0, (now - this.lastTick) / 1000));
+    this.lastTick = now;
+    this.pos += dt * this.rate;
+    const dur = this.trackDuration;
+    if (dur > 0 && this.pos >= dur - 0.02) {
+      this.pos = dur;
+      this.wanted = false;
+      this.opts.onProgress(this.pos, dur);
+      this.opts.onEnded();
+      return;
+    }
+    // Keep the native loop roughly aligned after a big seek.
+    const loopLength = this.loopLength();
+    if (this.player && loopLength > 1) {
+      const loopPos = this.pos % loopLength;
+      const native = this.player.currentTime ?? 0;
+      if (Math.abs(native - loopPos) > 1.5) {
+        try {
+          void this.player.seekTo(loopPos).catch(() => {});
+        } catch {}
+      }
+    }
+    if (Math.abs(this.pos - this.lastReported) >= 0.1) {
+      this.lastReported = this.pos;
+      this.opts.onProgress(this.pos, dur);
+    }
+  }
+
+  get position() {
+    return this.pos;
+  }
+
+  get isPlaying() {
+    return this.wanted;
+  }
+
+  release() {
+    if (this.ticker) clearInterval(this.ticker);
+    this.ticker = null;
+    this.clearLockScreen();
+    try {
+      this.player?.remove();
+    } catch {}
+    this.player = null;
+  }
+}

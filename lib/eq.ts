@@ -20,3 +20,11 @@ export const EQ_PRESETS: EqPreset[] = [
 export function presetById(id: string) {
   return EQ_PRESETS.find((p) => p.id === id) ?? EQ_PRESETS[0];
 }
+
+/** Manual band sliders snap to 0.5 dB steps between -6 and +6 dB. */
+export function clampGain(v: number) {
+  return Math.min(6, Math.max(-6, Math.round(v * 2) / 2));
+}
+
+export const RATES = [0.8, 1, 1.25, 1.5, 2] as const;
+export type PlaybackRate = (typeof RATES)[number];

@@ -27,7 +27,9 @@ export function MainShell() {
   const folders = FOLDERS.filter((f) => player.library.some((s) => s.folder === f.id)).length;
   const titles = ['Tracks', 'Playlist', 'Online Music'];
   const subs = [
-    player.syncing ? `Scanning ${player.scanLabel || 'folders'}\u2026` : `${player.library.length} songs \u00b7 ${folders} folders`,
+    player.syncing
+      ? `Scanning ${player.scanLabel || 'folders'}…`
+      : `${player.library.length} song${player.library.length === 1 ? '' : 's'} · ${folders} folder${folders === 1 ? '' : 's'}`,
     `${player.playlists.length} collections`,
     'Charts, radio, and new releases',
   ];

@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useNavigation } from '@react-navigation/native';
+import { NavigationContext } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import {
@@ -16,13 +16,35 @@ import {
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OUTPUTS, playlistArt } from '../lib/catalog';
-import { clock } from '../lib/format';
+import { clock, timeLabel } from '../lib/format';
 import { tap } from '../lib/haptics';
-import { usePlaybackPosition, usePlayer } from '../lib/player';
+import { usePlayer } from '../lib/player';
 import { THEME_META, THEMES, font, useTheme } from '../lib/theme';
 import type { IconName } from './ui';
 import type { RootStackParamList, ThemeId } from '../lib/types';
 import { Cover, Glass, HSlider, Pill, Press } from './ui';
+
+/** Module-level bridge to the active stack navigator (ChromeProvider sits above it). */
+const navRef: { current: NativeStackNavigationProp<RootStackParamList> | null } = { current: null };
+
+/** Lazy navigation so the overlay can render before (or without) a navigator. */
+function useLazyNav() {
+  const fallback = useContext(NavigationContext) as unknown as
+    | NativeStackNavigationProp<RootStackParamList>
+    | undefined;
+  return useMemo(
+    () => ({
+      navigate: (name: keyof RootStackParamList, params?: object) => {
+        // Resolved at press time: `useNavigation()` throws during render when the
+        // overlay is mounted outside the navigator (which crashed the app).
+        const nav = navRef.current ?? fallback;
+        if (!nav) return;
+        (nav.navigate as unknown as (n: string, p?: object) => void)(name, params);
+      },
+    }),
+    [fallback],
+  );
+}
 
 interface ChromeApi {
   openMenu: () => void;
@@ -30,6 +52,8 @@ interface ChromeApi {
   openSleep: () => void;
   openPlayback: () => void;
   openAdd: (songId: string) => void;
+  openSettings: () => void;
+  openRate: () => void;
 }
 
 const ChromeContext = createContext<ChromeApi | null>(null);
@@ -45,6 +69,8 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
   const [themes, setThemes] = useState(false);
   const [sleep, setSleep] = useState(false);
   const [playback, setPlayback] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [rateOpen, setRateOpen] = useState(false);
   const [addId, setAddId] = useState<string | null>(null);
   const api = useMemo<ChromeApi>(
     () => ({
@@ -53,6 +79,8 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
       openSleep: () => setSleep(true),
       openPlayback: () => setPlayback(true),
       openAdd: (id) => setAddId(id),
+      openSettings: () => setSettingsOpen(true),
+      openRate: () => setRateOpen(true),
     }),
     [],
   );
@@ -74,6 +102,14 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
           setMenu(false);
           setPlayback(true);
         }}
+        onSettings={() => {
+          setMenu(false);
+          setSettingsOpen(true);
+        }}
+        onRate={() => {
+          setMenu(false);
+          setRateOpen(true);
+        }}
         onAdd={(id) => {
           setMenu(false);
           setAddId(id);
@@ -82,6 +118,8 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
       <ThemeSheet visible={themes} onClose={() => setThemes(false)} />
       <SleepSheet visible={sleep} onClose={() => setSleep(false)} />
       <PlaybackSheet visible={playback} onClose={() => setPlayback(false)} />
+      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <RateSheet visible={rateOpen} onClose={() => setRateOpen(false)} />
       <AddSheet songId={addId} onClose={() => setAddId(null)} />
       <Toast />
       <ScreenOff />
@@ -95,6 +133,8 @@ function OverflowMenu({
   onThemes,
   onSleep,
   onPlayback,
+  onSettings,
+  onRate,
   onAdd,
 }: {
   visible: boolean;
@@ -102,11 +142,15 @@ function OverflowMenu({
   onThemes: () => void;
   onSleep: () => void;
   onPlayback: () => void;
+  onSettings: () => void;
+  onRate: () => void;
   onAdd: (id: string) => void;
 }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const navigation = useContext(NavigationContext);
+  navRef.current = navigation as unknown as NativeStackNavigationProp<RootStackParamList> | null;
+  const nav = useLazyNav();
   const player = usePlayer();
   const v = useSharedValue(0);
   useEffect(() => {
@@ -129,16 +173,18 @@ function OverflowMenu({
   return (
     <View style={[StyleSheet.absoluteFill, { zIndex: 80 }]}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-      <Animated.View style={[{ position: 'absolute', top: insets.top + 78, right: 16, width: 286 }, anim]}>
+      <Animated.View style={[{ position: 'absolute', top: insets.top + 78, right: 16, width: 292 }, anim]}>
         <Glass radius={22} intensity={70} float style={{ paddingVertical: 6 }}>
           <MenuRow icon="cloud-download-outline" label="Downloads" detail={String(player.downloads.length)} onPress={() => go(() => nav.navigate('Downloads'))} />
           <MenuRow icon="sync" label="Sync Local Songs" detail={player.settings.autoSync ? 'Auto' : 'Off'} onPress={() => go(() => nav.navigate('Sync'))} />
+          <MenuRow icon="speedometer-outline" label="Playback Speed" detail={`${player.rate}x`} onPress={onRate} />
           <MenuRow icon="color-palette-outline" label="Themes" detail={theme.name} onPress={onThemes} />
           <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 4 }} />
           <MenuRow icon="options-outline" label="Equalizer" detail={player.eqPreset === 'flat' ? 'Flat' : player.eqPreset} onPress={() => go(() => nav.navigate('Equalizer'))} />
           <MenuRow icon="timer-outline" label="Sleep Timer" onPress={onSleep} />
           <MenuRow icon="moon-outline" label="Screen Off" detail="Keeps playing" onPress={() => go(() => player.setScreenOff(true))} />
           <MenuRow icon="phone-portrait-outline" label="Playback" onPress={onPlayback} />
+          <MenuRow icon="settings-outline" label="Settings" onPress={onSettings} />
           <MenuRow
             icon="swap-vertical"
             label="Sort Tracks"
@@ -165,6 +211,8 @@ function OverflowMenu({
                 }}
               />
               <MenuRow icon="add-circle-outline" label="Add to Playlist" onPress={() => onAdd(song.id)} />
+              <MenuRow icon="play-forward-outline" label="Play Next" onPress={() => { player.playNext(song); onClose(); }} />
+              <MenuRow icon="list-outline" label="Add to Queue" onPress={() => { player.enqueue(song); onClose(); }} />
               <MenuRow
                 icon="share-outline"
                 label="Share"
@@ -188,6 +236,8 @@ function MenuRow({ icon, label, detail, onPress }: { icon: IconName; label: stri
   const { theme } = useTheme();
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
       onPress={() => {
         tap();
         onPress();
@@ -207,19 +257,19 @@ function Sheet({ visible, onClose, title, children }: { visible: boolean; onClos
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={{ flex: 1, justifyContent: 'flex-end' }}>
-      <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.45)' }]} onPress={onClose} />
-      <View style={{ backgroundColor: theme.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '88%', paddingBottom: Math.max(insets.bottom, 16), width: '100%', maxWidth: 480, alignSelf: 'center', overflow: 'hidden' }}>
-        <View style={{ alignItems: 'center', paddingTop: 10 }}>
-          <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: theme.divider }} />
+        <Pressable style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.45)' }]} onPress={onClose} />
+        <View style={{ backgroundColor: theme.bg, borderTopLeftRadius: 28, borderTopRightRadius: 28, maxHeight: '88%', paddingBottom: Math.max(insets.bottom, 16), width: '100%', maxWidth: 480, alignSelf: 'center', overflow: 'hidden' }}>
+          <View style={{ alignItems: 'center', paddingTop: 10 }}>
+            <View style={{ width: 36, height: 4, borderRadius: 2, backgroundColor: theme.divider }} />
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 }}>
+            <Text style={{ flex: 1, color: theme.text, fontFamily: font.bold, fontSize: 22, letterSpacing: -0.4 }}>{title}</Text>
+            <Press onPress={onClose} label="Close">
+              <Ionicons name="close" size={22} color={theme.text} />
+            </Press>
+          </View>
+          {children}
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 12 }}>
-          <Text style={{ flex: 1, color: theme.text, fontFamily: font.bold, fontSize: 22, letterSpacing: -0.4 }}>{title}</Text>
-          <Press onPress={onClose} label="Close">
-            <Ionicons name="close" size={22} color={theme.text} />
-          </Press>
-        </View>
-        {children}
-      </View>
       </View>
     </Modal>
   );
@@ -299,13 +349,33 @@ function SleepSheet({ visible, onClose }: { visible: boolean; onClose: () => voi
           Playback stops on its own. Tracks still advance with the screen off until the timer ends.
         </Text>
         {remaining != null ? (
-          <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 28 }}>{clock(remaining, true)}</Text>
+          <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 28, fontVariant: ['tabular-nums'] }}>{clock(remaining, true)}</Text>
         ) : null}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingRight: 8 }}>
           {options.map((o) => {
             const active = o.id === null ? !sleep : sleep?.kind === 'minutes' ? String(sleep.minutes) === o.id : sleep?.kind === o.id;
             return <Pill key={o.label} label={o.label} active={active} onPress={() => setSleep(o.id)} />;
           })}
+        </ScrollView>
+      </View>
+    </Sheet>
+  );
+}
+
+function RateSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { theme } = useTheme();
+  const player = usePlayer();
+  const rates = [0.8, 1, 1.25, 1.5, 2];
+  return (
+    <Sheet visible={visible} onClose={onClose} title="Playback Speed">
+      <View style={{ paddingHorizontal: 20, paddingBottom: 20, gap: 12 }}>
+        <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 14 }}>
+          Great for podcasts, voice memos, and learning a chorus.
+        </Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+          {rates.map((r) => (
+            <Pill key={r} label={`${r}x`} active={player.rate === r} onPress={() => { player.setRate(r); onClose(); }} />
+          ))}
         </ScrollView>
       </View>
     </Sheet>
@@ -320,13 +390,14 @@ function PlaybackSheet({ visible, onClose }: { visible: boolean; onClose: () => 
       <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 20, gap: 4 }}>
         <Toggle label="Auto-sync local music" detail="Music, Chrome, Downloads, Files, and every folder" value={player.settings.autoSync} onChange={(v) => player.updateSettings({ autoSync: v })} />
         <Toggle label="Play with screen off" detail="Songs advance while the display is asleep" value={player.settings.playInBackground} onChange={(v) => player.updateSettings({ playInBackground: v })} />
-        <Toggle label="Auto-switch playlist" detail="When one ends \u2014 including with the screen off" value={player.settings.autoNextPlaylist} onChange={(v) => player.updateSettings({ autoNextPlaylist: v })} />
+        <Toggle label="Auto-switch playlist" detail="When one ends — including with the screen off" value={player.settings.autoNextPlaylist} onChange={(v) => player.updateSettings({ autoNextPlaylist: v })} />
         <Toggle label="Crossfade" detail="Blend the last two seconds" value={player.settings.crossfade} onChange={(v) => player.updateSettings({ crossfade: v })} />
         <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15, marginTop: 14 }}>Volume</Text>
         <HSlider value={player.volume} onChange={player.setVolume} />
         <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15, marginTop: 8 }}>Output</Text>
         {OUTPUTS.map((d) => (
           <Pressable
+            accessibilityRole="button"
             key={d.id}
             onPress={() => player.setOutput(d.id)}
             style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}
@@ -344,9 +415,64 @@ function PlaybackSheet({ visible, onClose }: { visible: boolean; onClose: () => 
         </Text>
         {player.activity.slice(0, 5).map((a) => (
           <Text key={a.id} style={{ color: theme.textDim, fontFamily: font.regular, fontSize: 12, marginTop: 6 }}>
-            {new Date(a.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}  {a.message}
+            {timeLabel(a.at)}  {a.message}
           </Text>
         ))}
+      </ScrollView>
+    </Sheet>
+  );
+}
+
+function SettingsSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  const { theme } = useTheme();
+  const player = usePlayer();
+  return (
+    <Sheet visible={visible} onClose={onClose} title="Settings">
+      <ScrollView style={{ maxHeight: 560 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24, gap: 4 }}>
+        <Toggle
+          label="Haptics"
+          detail="A small tap of feedback on every control"
+          value={player.settings.haptics}
+          onChange={(v) => player.updateSettings({ haptics: v })}
+        />
+        <Toggle
+          label="Play with screen off"
+          detail="Keeps the audio session alive in the background"
+          value={player.settings.playInBackground}
+          onChange={(v) => player.updateSettings({ playInBackground: v })}
+        />
+        <Toggle
+          label="Auto-sync local music"
+          detail="Scan Music, Chrome, Downloads, Files and more on launch"
+          value={player.settings.autoSync}
+          onChange={(v) => player.updateSettings({ autoSync: v })}
+        />
+        <Toggle
+          label="Auto-switch playlist"
+          detail="Keep the music going when a playlist ends"
+          value={player.settings.autoNextPlaylist}
+          onChange={(v) => player.updateSettings({ autoNextPlaylist: v })}
+        />
+        <Toggle
+          label="Crossfade"
+          detail="Blend the last two seconds of each song"
+          value={player.settings.crossfade}
+          onChange={(v) => player.updateSettings({ crossfade: v })}
+        />
+        <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 14 }} />
+        <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15 }}>Storage</Text>
+        <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 4 }}>
+          {player.downloads.length} downloaded · {player.importedCount} imported from Files
+        </Text>
+        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
+          <Pill icon="folder-open-outline" label="Import music" onPress={() => { onClose(); player.flash('Open Sync → Import from Files'); }} />
+          <Pill icon="trash-outline" label="Clear queue" onPress={() => { player.clearQueue(); }} />
+        </View>
+        <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 14 }} />
+        <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15 }}>About</Text>
+        <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 4, lineHeight: 19 }}>
+          Anomono 1.0.0 — a design-faithful music player. Demo songs stream royalty-free bundled loops; your own audio can be imported from the Files app.
+        </Text>
       </ScrollView>
     </Sheet>
   );
@@ -360,7 +486,7 @@ function Toggle({ label, detail, value, onChange }: { label: string; detail: str
         <Text style={{ color: theme.text, fontFamily: font.medium, fontSize: 15 }}>{label}</Text>
         <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12, marginTop: 2 }}>{detail}</Text>
       </View>
-      <Switch value={value} onValueChange={onChange} trackColor={{ false: theme.divider, true: theme.accent }} thumbColor="#fff" />
+      <Switch value={value} onValueChange={onChange} trackColor={{ false: theme.divider, true: theme.accent }} thumbColor="#fff" accessibilityLabel={label} />
     </View>
   );
 }
@@ -369,7 +495,7 @@ function AddSheet({ songId, onClose }: { songId: string | null; onClose: () => v
   const { theme } = useTheme();
   const player = usePlayer();
   const [name, setName] = useState('');
-  const song = songId ? player.library.find((s) => s.id === songId) ?? player.online.find((s) => s.id === songId) : undefined;
+  const song = songId ? player.allSongs.find((s) => s.id === songId) : undefined;
   const mine = player.playlists.filter((p) => p.kind === 'user');
   return (
     <Sheet visible={!!songId} onClose={onClose} title="Add to Playlist">
@@ -379,6 +505,7 @@ function AddSheet({ songId, onClose }: { songId: string | null; onClose: () => v
         {mine.map((p) => (
           <Pressable
             key={p.id}
+            accessibilityRole="button"
             onPress={() => {
               if (songId) player.addToPlaylist(p.id, songId);
               onClose();
@@ -396,13 +523,12 @@ function AddSheet({ songId, onClose }: { songId: string | null; onClose: () => v
           placeholder="New playlist name"
           placeholderTextColor={theme.textMute}
           returnKeyType="done"
+          accessibilityLabel="New playlist name"
           onSubmitEditing={() => {
             if (!name.trim() || !songId) return;
-            const id = player.createPlaylist(name.trim(), [songId]);
+            player.createPlaylist(name.trim(), [songId]);
             setName('');
             onClose();
-            player.flash(`Added to ${name.trim()}`);
-            void id;
           }}
           style={{
             marginTop: 12,
@@ -437,7 +563,6 @@ function Toast() {
 function ScreenOff() {
   const { theme } = useTheme();
   const player = usePlayer();
-  const pos = usePlaybackPosition();
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!player.screenOff) return;
@@ -446,20 +571,21 @@ function ScreenOff() {
   }, [player.screenOff]);
   if (!player.screenOff) return null;
   const song = player.current;
-  const ratio = song ? Math.min(1, pos / song.duration) : 0;
+  const ratio = song && player.duration > 0 ? Math.min(1, player.progress / player.duration) : 0;
   const nextSong = player.queue[player.index + 1];
   const pack = !nextSong && player.settings.autoNextPlaylist ? player.peekNext() : null;
-  const upcoming = nextSong ? `Next \u00b7 ${nextSong.title}` : pack ? `Playlist ends \u00b7 ${pack.source.name}` : 'End of queue';
-  const clockLabel = new Date(now).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const upcoming = nextSong ? `Next · ${nextSong.title}` : pack ? `Playlist ends · ${pack.source.name}` : 'End of queue';
   return (
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#050506', zIndex: 100, paddingHorizontal: 22, paddingTop: 72 }]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Ionicons name="lock-closed" size={14} color="rgba(255,255,255,0.7)" />
         <Text style={{ color: 'rgba(255,255,255,0.7)', fontFamily: font.medium, fontSize: 13 }}>
-          Display asleep \u00b7 audio session active
+          Display asleep · audio session active
         </Text>
       </View>
-      <Text style={{ color: '#fff', fontFamily: font.bold, fontSize: 64, letterSpacing: -1.5, marginTop: 18 }}>{clockLabel}</Text>
+      <Text style={{ color: '#fff', fontFamily: font.bold, fontSize: 64, letterSpacing: -1.5, marginTop: 18 }}>
+        {timeLabel(now).slice(0, 5)}
+      </Text>
       <Text style={{ color: 'rgba(255,255,255,0.55)', fontFamily: font.regular, marginTop: 4 }}>
         {player.isPlaying ? 'Songs keep switching with the screen off' : 'Playback paused'}
       </Text>
@@ -481,13 +607,13 @@ function ScreenOff() {
       {player.handoff ? (
         <View style={{ marginTop: 14, padding: 14, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.08)' }}>
           <Text style={{ color: '#fff', fontFamily: font.semibold }}>Switched playlist</Text>
-          <Text style={{ color: 'rgba(255,255,255,0.75)', marginTop: 4 }}>Now playing {player.handoff} \u00b7 screen off</Text>
+          <Text style={{ color: 'rgba(255,255,255,0.75)', marginTop: 4 }}>Now playing {player.handoff} · screen off</Text>
         </View>
       ) : null}
       <ScrollView style={{ marginTop: 18, flex: 1 }} contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
         {player.activity.slice(0, 8).map((a) => (
           <Text key={a.id} style={{ color: 'rgba(255,255,255,0.62)', fontFamily: font.regular, fontSize: 13 }}>
-            {new Date(a.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}   {a.message}
+            {timeLabel(a.at)}   {a.message}
           </Text>
         ))}
       </ScrollView>

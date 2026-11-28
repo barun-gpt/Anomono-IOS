@@ -61,7 +61,7 @@ export function PlaylistsScreen() {
                   <Cover uri={playlistArt(pl)} fallback="#111" style={{ width: '100%', height: '100%' }} />
                 </View>
                 <Text numberOfLines={1} style={{ color: theme.text, fontFamily: font.semibold, fontSize: 14, marginTop: 8 }}>
-                  {saved ? '\u2665 ' : ''}{pl.name}
+                  {saved ? '♥ ' : ''}{pl.name}
                 </Text>
                 <Text numberOfLines={1} style={{ color: theme.textMute, fontSize: 12, marginTop: 2 }}>
                   {count} songs

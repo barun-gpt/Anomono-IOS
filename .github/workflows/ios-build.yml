@@ -1,0 +1,123 @@
+name: iOS build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_unsigned_ipa:
+        description: 'Also produce an unsigned .ipa (for AltStore / Sideloadly)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typecheck:
+    name: Typecheck & bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - name: TypeScript
+        run: npx tsc --noEmit
+      - name: iOS JS bundle (catches Metro / import errors)
+        run: npx expo export --platform ios --output-dir /tmp/ios-export
+      - name: Web bundle + boot & interaction tests
+        run: |
+          npx expo export --platform web --output-dir dist
+          node scripts/smoke-test.mjs
+          node scripts/e2e-web.mjs
+
+  simulator:
+    name: Unsigned simulator build
+    needs: typecheck
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - name: Prebuild iOS project
+        run: npx expo prebuild --platform ios --no-install
+      - name: Install CocoaPods
+        run: |
+          cd ios
+          pod install --repo-update
+      - name: Build for simulator (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace ios/Anomono.xcworkspace \
+            -scheme Anomono \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+      - name: Zip simulator app
+        run: |
+          cd build/Build/Products/Release-iphonesimulator
+          ditto -c -k --sequesterRsrc --keepParent Anomono.app Anomono-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anomono-simulator
+          path: build/Build/Products/Release-iphonesimulator/Anomono-simulator.zip
+          retention-days: 30
+
+  unsigned-ipa:
+    name: Unsigned device .ipa (sideload)
+    needs: typecheck
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npx expo prebuild --platform ios --no-install
+      - name: Install CocoaPods
+        run: |
+          cd ios
+          pod install --repo-update
+      - name: Archive without signing
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace ios/Anomono.xcworkspace \
+            -scheme Anomono \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            -archivePath build/Anomono.xcarchive \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM="" \
+            archive
+      - name: Package Payload/Anomono.app into Anomono.ipa
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Anomono.xcarchive/Products/Applications/Anomono.app out/Payload/
+          cd out
+          ditto -c -k --sequesterRsrc --keepParent Payload Anomono-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anomono-unsigned-ipa
+          path: out/Anomono-unsigned.ipa
+          retention-days: 30

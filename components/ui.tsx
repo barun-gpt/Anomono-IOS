@@ -242,24 +242,28 @@ export function EqBars({ color, active }: { color: string; active: boolean }) {
 export function SongRow({
   song,
   onPress,
+  onLongPress,
   subtitle,
+  trailing,
 }: {
   song: Song;
   onPress: () => void;
+  onLongPress?: () => void;
   subtitle?: string;
+  trailing?: React.ReactNode;
 }) {
   const { theme } = useTheme();
   const sel = useSelection();
   const { current, isPlaying, isFav, toggleFavourite, inProgress, downloads, playSong, setRepeatMode, repeat } = usePlayer();
   const active = current?.id === song.id;
   const selected = sel.has(song.id);
-  const sub = subtitle ?? `${song.artist} \u00b7 ${song.origin === 'online' ? 'Online' : folderLabel(song.folder)}`;
+  const sub = subtitle ?? `${song.artist} · ${song.origin === 'online' ? 'Online' : folderLabel(song.folder)}`;
   const dl = inProgress[song.id];
   return (
     <View style={[styles.row, { backgroundColor: active ? theme.card : 'transparent' }]}>
       <Press
         onPress={() => (sel.active ? sel.toggle(song.id) : onPress())}
-        onLongPress={() => sel.start(song.id)}
+        onLongPress={() => (onLongPress ? onLongPress() : sel.start(song.id))}
         label={`Play ${song.title}`}
         fill
       >
@@ -281,7 +285,7 @@ export function SongRow({
               {song.explicit ? <Text style={{ color: theme.textMute, fontSize: 11 }}>  E</Text> : null}
             </Text>
             <Text numberOfLines={1} style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 2 }}>
-              {dl != null ? `Downloading ${Math.round(dl * 100)}%` : downloads.includes(song.id) ? `${sub} \u00b7 On iPhone` : sub}
+              {dl != null ? `Downloading ${Math.round(dl * 100)}%` : downloads.includes(song.id) ? `${sub} · On iPhone` : sub}
             </Text>
           </View>
         </View>
@@ -300,6 +304,7 @@ export function SongRow({
         >
           <Ionicons name="repeat" size={16} color={active && repeat === 'one' ? theme.accent : theme.textMute} />
         </Press>
+        {trailing}
         <Text style={[styles.time, { color: theme.textMute, fontFamily: font.medium }]}>{clock(song.duration)}</Text>
       </View>
     </View>

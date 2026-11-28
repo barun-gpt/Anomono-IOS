@@ -4,7 +4,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React from 'react';
 import { Text, View } from 'react-native';
 import { OUTPUTS } from '../lib/catalog';
-import { usePlaybackPosition, usePlayer } from '../lib/player';
+import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
 import type { RootStackParamList } from '../lib/types';
 import { Cover, Glass, Press, useDock } from './ui';
@@ -13,8 +13,8 @@ export function MiniPlayer() {
   const { theme } = useTheme();
   const dock = useDock();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { current, isPlaying, toggle, isFav, toggleFavourite, output } = usePlayer();
-  const pos = usePlaybackPosition();
+  const { current, isPlaying, isBuffering, toggle, isFav, toggleFavourite, output, progress } = usePlayer();
+  const pos = progress;
   if (!current) return null;
   const ratio = current.duration ? Math.min(1, pos / current.duration) : 0;
   const device = OUTPUTS.find((d) => d.id === output);
@@ -33,7 +33,7 @@ export function MiniPlayer() {
               </Text>
               <Text numberOfLines={1} style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12, marginTop: 1 }}>
                 {current.artist}
-                {output !== 'iphone' && device ? `  \u00b7  ${device.name}` : ''}
+                {output !== 'iphone' && device ? `  ·  ${device.name}` : ''}
               </Text>
             </View>
             <Press onPress={() => toggleFavourite(current.id)} label="Favourite">

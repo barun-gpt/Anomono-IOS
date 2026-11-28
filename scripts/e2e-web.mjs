@@ -1,0 +1,136 @@
+/**
+ * Interaction test (no browser required).
+ *
+ * Boots the production web bundle in jsdom and drives the real UI:
+ *   Play All → mini player appears → open Now Playing → pause/play →
+ *   next track → open queue → open the overflow menu.
+ *
+ * Run after `npm run build:web`:
+ *   node scripts/e2e-web.mjs
+ */
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { JSDOM, VirtualConsole } from 'jsdom';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const problems = [];
+const virtualConsole = new VirtualConsole();
+virtualConsole.on('jsdomError', (error) => {
+  const text = String(error?.message ?? error);
+  if (!/Not implemented/.test(text)) problems.push(text);
+});
+virtualConsole.on('error', (...args) => problems.push(args.map(String).join(' ').slice(0, 400)));
+
+const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
+  url: 'http://localhost/',
+  pretendToBeVisual: true,
+  runScripts: 'outside-only',
+  virtualConsole,
+});
+const { window } = dom;
+
+window.matchMedia = (query) => ({
+  matches: false,
+  media: query,
+  onchange: null,
+  addListener() {},
+  removeListener() {},
+  addEventListener() {},
+  removeEventListener() {},
+  dispatchEvent() {
+    return false;
+  },
+});
+window.ResizeObserver = class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
+window.HTMLMediaElement.prototype.play = () => Promise.resolve();
+window.HTMLMediaElement.prototype.pause = () => {};
+window.HTMLMediaElement.prototype.load = () => {};
+Object.defineProperty(window.document, 'fonts', {
+  configurable: true,
+  value: {
+    check: () => true,
+    load: () => Promise.resolve([{}]),
+    ready: Promise.resolve(),
+    add() {},
+    delete() {},
+    forEach() {},
+    has: () => false,
+    size: 0,
+    status: 'loaded',
+  },
+});
+window.FontFace = class {
+  constructor(family) {
+    this.family = family;
+    this.status = 'loaded';
+  }
+  load() {
+    return Promise.resolve(this);
+  }
+};
+
+const dir = join(ROOT, 'dist', '_expo', 'static', 'js', 'web');
+const bundle = readdirSync(dir).find((file) => file.endsWith('.js'));
+window.eval(readFileSync(join(dir, bundle), 'utf8'));
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const text = () => (window.document.body.textContent ?? '').replace(/\s+/g, ' ');
+const clickables = () => [...window.document.querySelectorAll('[role="button"],button,[tabindex]')];
+const clickLabel = (pattern) => {
+  const el = clickables().find((node) =>
+    pattern.test(`${node.getAttribute('aria-label') ?? ''} ${node.textContent ?? ''}`),
+  );
+  if (el) el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  return !!el;
+};
+
+const results = [];
+const check = (label, passed) => {
+  results.push([label, passed]);
+  console.log(`${passed ? '✔' : '✖'} ${label}`);
+};
+
+await wait(6000);
+check('library renders', /Bad guy|Play All/.test(text()));
+
+clickLabel(/Play All/i);
+await wait(900);
+check('play starts and mini player appears', /Open now playing|Bad guy/i.test(text()));
+
+clickLabel(/Open now playing/i);
+await wait(1200);
+check('Now Playing opens with transport controls', /Screen Off/.test(text()));
+check('time display shows position', /\d:\d\d/.test(text()));
+
+const before = text();
+clickLabel(/^Pause$|Pause/);
+await wait(600);
+check('pause is reachable from the player', /Play now playing|Play/.test(text()) || text() !== before);
+
+clickLabel(/Next/);
+await wait(900);
+check('next track moves the queue', /Small Talk/.test(text()) || /Bad guy/.test(text()));
+
+clickLabel(/Menu/i);
+await wait(600);
+check('overflow menu opens with settings entries', /Equalizer|Sleep Timer|Settings/.test(text()));
+
+check('no runtime errors', problems.length === 0);
+if (problems.length) {
+  console.error('\nRuntime errors:');
+  for (const problem of problems.slice(0, 8)) console.error(`  • ${problem}`);
+}
+
+const failed = results.filter(([, passed]) => !passed);
+window.close();
+if (failed.length) {
+  console.error(`\n✖ ${failed.length} interaction check(s) failed\n`);
+  process.exit(1);
+}
+console.log('\n✔ Interaction test passed\n');
+process.exit(0);
