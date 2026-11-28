@@ -212,6 +212,15 @@ Every file and line was reviewed. The following were real defects:
     first frame is ready.
 35. **Tapping the tab you are already on did nothing.** iOS apps scroll that
     tab's list back to the top; all three tabs now do.
+36. **Removing the *currently playing* track from the queue never reloaded the
+    audio** — the guard compared against the already-updated index. It now
+    advances to the next track properly.
+37. **Queue edits corrupted shuffle.** Adding, removing or reordering while
+    shuffled left the "restore order" stale, so turning shuffle off could bring
+    back deleted songs or drop newly added ones. All queue mutations now keep
+    both orders in sync.
+38. **Clearing the queue kept the audio loop playing** with no mini player to
+    stop it. It now pauses the engine and clears lock-screen controls.
 
 ## Features added
 

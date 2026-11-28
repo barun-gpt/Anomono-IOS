@@ -85,6 +85,15 @@ export function NowPlayingScreen() {
             ListHeaderComponent={
               <View style={{ marginBottom: 8, alignItems: 'center' }}>
                 <ArchCover song={song} width={artW} />
+                <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+                  <Pill
+                    icon="shuffle"
+                    label="Shuffle"
+                    active={player.shuffle}
+                    onPress={() => player.playAll(player.queue, player.source ?? { id: 'queue', name: 'Queue', kind: 'tracks' }, true)}
+                  />
+                  <Pill icon="trash-outline" label="Clear" onPress={() => player.clearQueue()} />
+                </View>
               </View>
             }
             renderItem={({ item, index }) => {

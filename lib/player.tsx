@@ -191,7 +191,6 @@ export interface PlayerApi {
   enqueue: (song: Song) => void;
   removeFromQueue: (index: number) => void;
   clearQueue: () => void;
-  reorderQueue: (from: number, to: number) => void;
   subscribe: (fn: (pos: number) => void) => () => void;
   getPosition: () => number;
   clearHandoff: () => void;
@@ -1297,6 +1296,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const i = indexRef.current;
       q.splice(i + 1, 0, song);
       queueRef.current = q;
+      // While shuffled, the restore order is the pre-shuffle queue; append so
+      // switching shuffle off keeps the track instead of dropping it.
+      if (orderRef.current) orderRef.current = [...orderRef.current, song];
       setQueue(q);
       flash('Playing next');
     },
@@ -1307,6 +1309,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     (song: Song) => {
       const q = [...queueRef.current, song];
       queueRef.current = q;
+      if (orderRef.current) orderRef.current = [...orderRef.current, song];
       setQueue(q);
       if (!sourceRef.current) setSource({ id: 'queue', name: 'Queue', kind: 'tracks' });
       flash('Added to queue');
@@ -1318,45 +1321,49 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     (at: number) => {
       const q = queueRef.current;
       if (at < 0 || at >= q.length || q.length <= 1) return;
+      const removingCurrent = at === indexRef.current;
       const nextQ = q.filter((_, i) => i !== at);
-      let ni = indexRef.current;
-      if (at < indexRef.current) ni -= 1;
-      else if (at === indexRef.current) ni = Math.min(indexRef.current, nextQ.length - 1);
+      const ni = removingCurrent
+        ? Math.min(indexRef.current, nextQ.length - 1)
+        : at < indexRef.current
+          ? indexRef.current - 1
+          : indexRef.current;
       queueRef.current = nextQ;
       indexRef.current = ni;
       setQueue(nextQ);
       setIndex(ni);
-      if (at === indexRef.current) setPlayerSource(ni, playingRef.current);
+      // `indexRef` now points at the new current row; the old code compared
+      // against the *updated* ref, so removing the current track never reloaded.
+      if (removingCurrent) setPlayerSource(ni, playingRef.current);
+      // Keep the un-shuffle restore order in step so "Shuffle off" does not
+      // resurrect the removed track.
+      const removed = q[at];
+      if (orderRef.current && removed) {
+        const kept = orderRef.current.filter((s) => s.id !== removed.id);
+        orderRef.current = kept.length ? kept : null;
+      }
       flash('Removed from queue');
     },
     [flash, setPlayerSource],
   );
 
-  const reorderQueue = useCallback((from: number, to: number) => {
-    const q = [...queueRef.current];
-    if (from < 0 || from >= q.length || to < 0 || to >= q.length || from === to) return;
-    const [item] = q.splice(from, 1);
-    q.splice(to, 0, item);
-    // Keep the currently playing track pointed at by index.
-    const curId = queueRef.current[indexRef.current]?.id;
-    const ni = Math.max(0, q.findIndex((s) => s.id === curId));
-    queueRef.current = q;
-    indexRef.current = ni;
-    setQueue(q);
-    setIndex(ni);
-  }, []);
-
   const clearQueue = useCallback(() => {
     if (!queueRef.current.length) return;
+    const wasPlaying = playingRef.current;
     queueRef.current = [];
     indexRef.current = 0;
     playingRef.current = false;
     positionRef.current = 0;
+    orderRef.current = null;
     setQueue([]);
     setIndex(0);
     setIsPlaying(false);
+    setProgress(0);
+    // Stop the native player too, otherwise the loop keeps sounding after the
+    // queue view is empty and the mini player has disappeared.
     engineRef.current?.pause();
-    flash('Queue cleared');
+    engineRef.current?.clearLockScreen();
+    flash(wasPlaying ? 'Queue cleared · playback stopped' : 'Queue cleared');
   }, [flash]);
 
   const subscribe = useCallback((fn: (pos: number) => void) => {
@@ -1496,7 +1503,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     enqueue,
     removeFromQueue,
     clearQueue,
-    reorderQueue,
     subscribe,
     getPosition,
     clearHandoff: () => setHandoff(null),
