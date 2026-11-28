@@ -125,7 +125,8 @@ export class AudioEngine {
 
   /**
    * Point the player at a new source.
-   * @param source   loop index (`"2"`) or a `file://` / `https://` uri
+   * @param source   `asset:<n>` for a bundled demo loop, or a real
+   *                 `file://` / `https://` uri for the user's own audio
    * @param autoplay start immediately
    * @param duration catalog length of the track (seconds)
    */
