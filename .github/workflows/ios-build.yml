@@ -34,7 +34,7 @@ jobs:
   simulator:
     name: Unsigned simulator build
     needs: typecheck
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       # Precompiled Expo modules resolve Swift packages over the network during
@@ -121,7 +121,7 @@ jobs:
   unsigned-ipa:
     name: Unsigned device .ipa (sideload)
     needs: typecheck
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       EXPO_USE_PRECOMPILED_MODULES: '0'
@@ -205,7 +205,7 @@ jobs:
 
   spm-probe:
     name: SPM probe (${{ matrix.label }})
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     strategy:
       fail-fast: false
