@@ -240,6 +240,9 @@ Every file and line was reviewed. The following were real defects:
     progress bar kept running. `expo-audio` has no remote-command callback, so
     the engine now watches `playbackStatusUpdate` for transitions it did not
     issue and mirrors them back into the UI.
+45. **Imported songs requested artwork at an empty URI.** `source={{ uri: '' }}`
+    fires a failing image request per row (and a stray page request on web);
+    covers now render the gradient fallback when there is no artwork.
 
 ## Features added
 

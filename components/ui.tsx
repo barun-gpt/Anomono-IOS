@@ -323,7 +323,11 @@ export function Cover({
   return (
     <View style={[{ backgroundColor: fallback, overflow: 'hidden' }, style]}>
       <LinearGradient colors={[fallback, '#09090b']} style={StyleSheet.absoluteFill} />
-      <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={240} cachePolicy="memory-disk" />
+      {/* An empty uri is not a valid image source; it produced a failed request
+          per row and a blank grey box instead of the gradient. */}
+      {uri ? (
+        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" transition={240} cachePolicy="memory-disk" />
+      ) : null}
     </View>
   );
 }
