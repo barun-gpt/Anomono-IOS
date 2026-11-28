@@ -41,6 +41,10 @@ jobs:
       # xcodebuild ("Could not resolve package dependencies") on these runners,
       # so build every module from source instead.
       EXPO_USE_PRECOMPILED_MODULES: '0'
+      # Building RN from source means its headers live in the checkout rather
+      # than in Pods/Headers/Public. expo-modules-jsi's own Package.swift reads
+      # this to find them; without it its xcframework phase fails.
+      REACT_NATIVE_PATH: ${{ github.workspace }}/node_modules/react-native
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -119,6 +123,7 @@ jobs:
     timeout-minutes: 45
     env:
       EXPO_USE_PRECOMPILED_MODULES: '0'
+      REACT_NATIVE_PATH: ${{ github.workspace }}/node_modules/react-native
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
