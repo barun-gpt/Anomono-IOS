@@ -259,6 +259,13 @@ Every file and line was reviewed. The following were real defects:
 50. **Imported songs disappeared from the queue after a relaunch** — the restored
     queue was resolved against the static catalog only. It now includes imported
     tracks, via one shared `importedToSong` helper that replaced four copies.
+51. **`pod install` could not run at all.** `react-native-reanimated` was declared
+    as `^4.7.1`, which resolved to `4.8.0` — that release requires React Native
+    0.87+ and worklets 0.14, while this project is on RN 0.86.3. Its Podfile
+    assertion failed, so no iOS build could ever succeed. `screens`,
+    `gesture-handler` and `safe-area-context` had also drifted past the SDK.
+    Every native module is now pinned to the version Expo SDK 57 ships with
+    (`reanimated 4.5.1`, `worklets 0.10.1`).
 
 ## Features added
 
