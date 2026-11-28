@@ -1,14 +1,14 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Modal, Platform, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { playlistArt } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
-import type { Playlist, RootStackParamList } from '../lib/types';
+import type { Playlist, RootStackParamList, ScrollToTopRef } from '../lib/types';
 import { Cover, Pill, Press, useDock } from '../components/ui';
 
-export function PlaylistsScreen() {
+export function PlaylistsScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
   const { theme } = useTheme();
   const dock = useDock();
   const player = usePlayer();
@@ -16,6 +16,14 @@ export function PlaylistsScreen() {
   const { width } = useWindowDimensions();
   const col = (Math.min(width, 480) - 44) / 2;
   const [open, setOpen] = useState(false);
+  const listRef = useRef<FlatList<Playlist | { id: 'new' }>>(null);
+  useEffect(() => {
+    if (!scrollTop) return;
+    scrollTop.current = () => listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    return () => {
+      scrollTop.current = null;
+    };
+  }, [scrollTop]);
   const [name, setName] = useState('');
 
   const data: Array<Playlist | { id: 'new' }> = [{ id: 'new' }, ...player.playlists];
@@ -23,6 +31,7 @@ export function PlaylistsScreen() {
   return (
     <View style={{ flex: 1 }}>
       <FlatList
+        ref={listRef}
         data={data}
         keyExtractor={(item) => item.id}
         numColumns={2}

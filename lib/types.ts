@@ -20,6 +20,13 @@ export type OutputId = 'iphone' | 'airpods' | 'homepod' | 'carplay' | 'bluetooth
 
 export type DownloadStatus = 'downloading' | 'downloaded' | 'failed';
 
+/**
+ * The shell only needs to ask "scroll your list to the top" when the user taps
+ * the tab they are already on. Screens publish that as a closure so the shell
+ * never has to know each list's row type.
+ */
+export type ScrollToTopRef = React.MutableRefObject<(() => void) | null>;
+
 export interface DownloadEntry {
   id: string;
   status: DownloadStatus;

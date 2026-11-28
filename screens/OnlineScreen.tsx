@@ -1,17 +1,25 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { playlistArt } from '../lib/catalog';
 import { GENRES } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
-import type { RootStackParamList } from '../lib/types';
+import type { RootStackParamList, ScrollToTopRef, Song } from '../lib/types';
 import { SelectionBar } from '../components/SelectionBar';
 import { Cover, OptionRow, Pill, Press, SongRow, useDock } from '../components/ui';
 
-export function OnlineScreen() {
+export function OnlineScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
+  const listRef = useRef<FlatList<Song>>(null);
+  useEffect(() => {
+    if (!scrollTop) return;
+    scrollTop.current = () => listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    return () => {
+      scrollTop.current = null;
+    };
+  }, [scrollTop]);
   const { theme } = useTheme();
   const dock = useDock();
   const player = usePlayer();
@@ -28,6 +36,7 @@ export function OnlineScreen() {
 
   return (
     <FlatList
+      ref={listRef}
       style={{ flex: 1 }}
       data={songs}
       keyExtractor={(s) => s.id}

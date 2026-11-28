@@ -210,6 +210,8 @@ Every file and line was reviewed. The following were real defects:
 34. **The native splash disappeared before the JS bundle painted**, leaving a
     plain colour flash. Splash is now held with `expo-splash-screen` until the
     first frame is ready.
+35. **Tapping the tab you are already on did nothing.** iOS apps scroll that
+    tab's list back to the top; all three tabs now do.
 
 ## Features added
 

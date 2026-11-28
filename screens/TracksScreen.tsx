@@ -1,6 +1,6 @@
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, RefreshControl, Text, View, useWindowDimensions } from 'react-native';
 import { ArchCover } from '../components/ArchCover';
 import { SelectionBar } from '../components/SelectionBar';
@@ -8,10 +8,18 @@ import { Cover, EmptyState, OptionRow, Pill, Press, useDock } from '../component
 import { getSong } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
-import type { RootStackParamList, Song } from '../lib/types';
+import type { RootStackParamList, ScrollToTopRef, Song } from '../lib/types';
 import { SongRow } from '../components/ui';
 
-export function TracksScreen() {
+export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
+  const listRef = useRef<FlatList<Song>>(null);
+  useEffect(() => {
+    if (!scrollTop) return;
+    scrollTop.current = () => listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    return () => {
+      scrollTop.current = null;
+    };
+  }, [scrollTop]);
   const { theme } = useTheme();
   const dock = useDock();
   const player = usePlayer();
@@ -46,6 +54,7 @@ export function TracksScreen() {
 
   return (
     <FlatList
+      ref={listRef}
       style={{ flex: 1 }}
       data={data}
       keyExtractor={(s) => s.id}
