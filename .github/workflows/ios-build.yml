@@ -75,8 +75,8 @@ jobs:
           retention-days: 5
 
       - name: Build for simulator (no signing)
+        shell: bash {0}
         run: |
-          set -o pipefail
           xcodebuild \
             -workspace ios/Anomono.xcworkspace \
             -scheme Anomono \
@@ -86,7 +86,15 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          grep -E "error:|\*\* BUILD" "$RUNNER_TEMP/xcodebuild.log" | tail -n 20 || true
+          if [ $status -ne 0 ]; then
+            while IFS= read -r line; do
+              echo "::error title=Xcode::$line"
+            done < <(grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | head -n 8)
+            exit $status
+          fi
       - name: Zip simulator app
         run: |
           cd build/Build/Products/Release-iphonesimulator
@@ -140,8 +148,8 @@ jobs:
           retention-days: 5
 
       - name: Archive without signing
+        shell: bash {0}
         run: |
-          set -o pipefail
           xcodebuild \
             -workspace ios/Anomono.xcworkspace \
             -scheme Anomono \
@@ -155,7 +163,15 @@ jobs:
             CODE_SIGN_ENTITLEMENTS="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
             DEVELOPMENT_TEAM="" \
-            archive
+            archive > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/xcodebuild.log" | tail -n 20 || true
+          if [ $status -ne 0 ]; then
+            while IFS= read -r line; do
+              echo "::error title=Xcode::$line"
+            done < <(grep -E "error:" "$RUNNER_TEMP/xcodebuild.log" | head -n 8)
+            exit $status
+          fi
       - name: Package Payload/Anomono.app into Anomono.ipa
         run: |
           mkdir -p out/Payload
