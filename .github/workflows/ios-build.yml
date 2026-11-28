@@ -45,19 +45,23 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - name: Prebuild iOS project
         run: npx expo prebuild --platform ios --no-install
-      - name: Embed JS so the app runs without the Metro dev server
-        run: node scripts/patch-ios-bundle.mjs --bundle
       - name: Install CocoaPods
         run: |
-          set -o pipefail
           export COCOAPODS_DISABLE_STATS=1
           echo "ruby: $(ruby -v)"
-          echo "pod:  $(pod --version)"
+          echo "pod: $(pod --version 2>&1)"
           echo "xcode: $(xcodebuild -version | head -1)"
-          pod repo add-cdn trunk https://cdn.cocoapods.org/ || true
-          pod repo list
           cd ios
-          pod install 2>&1 | tee "$RUNNER_TEMP/pod-install.log"
+          pod install > "$RUNNER_TEMP/pod-install.log" 2>&1
+          status=$?
+          tail -n 25 "$RUNNER_TEMP/pod-install.log"
+          if [ $status -ne 0 ]; then
+            # Annotations are readable over the API even when job logs are not.
+            while IFS= read -r line; do
+              echo "::error title=pod install::$line"
+            done < <(tail -n 8 "$RUNNER_TEMP/pod-install.log")
+            exit $status
+          fi
       - name: Upload CocoaPods diagnostics
         if: always()
         uses: actions/upload-artifact@v5
@@ -103,19 +107,23 @@ jobs:
           cache: npm
       - run: npm ci --legacy-peer-deps
       - run: npx expo prebuild --platform ios --no-install
-      - name: Embed JS so the app runs without the Metro dev server
-        run: node scripts/patch-ios-bundle.mjs --bundle
       - name: Install CocoaPods
         run: |
-          set -o pipefail
           export COCOAPODS_DISABLE_STATS=1
           echo "ruby: $(ruby -v)"
-          echo "pod:  $(pod --version)"
+          echo "pod: $(pod --version 2>&1)"
           echo "xcode: $(xcodebuild -version | head -1)"
-          pod repo add-cdn trunk https://cdn.cocoapods.org/ || true
-          pod repo list
           cd ios
-          pod install 2>&1 | tee "$RUNNER_TEMP/pod-install.log"
+          pod install > "$RUNNER_TEMP/pod-install.log" 2>&1
+          status=$?
+          tail -n 25 "$RUNNER_TEMP/pod-install.log"
+          if [ $status -ne 0 ]; then
+            # Annotations are readable over the API even when job logs are not.
+            while IFS= read -r line; do
+              echo "::error title=pod install::$line"
+            done < <(tail -n 8 "$RUNNER_TEMP/pod-install.log")
+            exit $status
+          fi
       - name: Upload CocoaPods diagnostics
         if: always()
         uses: actions/upload-artifact@v5
