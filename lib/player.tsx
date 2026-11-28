@@ -109,6 +109,7 @@ interface Persist {
   eqPreset: string;
   eqGains: number[];
   output: OutputId;
+  sleepUntil: number | null;
   savedPlaylists: string[];
   lastScan: number | null;
   queueMode: 'queue' | 'shuffle' | 'repeat';
@@ -228,6 +229,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [source, setSource] = useState<QueueSource | null>(null);
   const [activity, setActivity] = useState<Activity[]>([]);
   const [sleep, setSleepState] = useState<SleepMode>(null);
+  /**
+   * Wall-clock deadline for a minutes-based sleep timer. Kept separately from
+   * the session-only `sleep` state so a relaunch can restore the remaining time
+   * instead of silently forgetting (or instantly firing) the timer.
+   */
+  const [sleepUntil, setSleepUntil] = useState<number | null>(null);
+  const sleepUntilRef = useRef<number | null>(null);
+  sleepUntilRef.current = sleepUntil;
   const [handoff, setHandoff] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -640,6 +649,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       eqPreset: eqPresetRef.current,
       eqGains: eqGainsRef.current,
       output: outputRef.current,
+      sleepUntil: sleepUntilRef.current,
       savedPlaylists: savedRef.current,
       lastScan: lastScanRef.current,
       queueMode: shuffleRef.current ? 'shuffle' : repeatRef.current === 'all' ? 'repeat' : 'queue',
@@ -682,6 +692,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (typeof data.eqPreset === 'string') setEqPreset(data.eqPreset);
           if (Array.isArray(data.eqGains) && data.eqGains.length === 8) setEqGains(data.eqGains);
           if (data.output) setOutputState(data.output);
+          if (typeof data.sleepUntil === 'number' && data.sleepUntil > Date.now()) {
+            const left = Math.max(1, Math.round((data.sleepUntil - Date.now()) / 60000));
+            const restored: SleepMode = { kind: 'minutes', minutes: left, until: data.sleepUntil };
+            sleepRef.current = restored;
+            setSleepState(restored);
+            setSleepUntil(data.sleepUntil);
+          }
           if (data.repeat === 'off' || data.repeat === 'all' || data.repeat === 'one') setRepeat(data.repeat);
           setShuffle(!!data.shuffle);
           if (typeof data.lastScan === 'number') setLastScan(data.lastScan);
@@ -795,6 +812,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     eqPreset,
     eqGains,
     output,
+    sleepUntil,
     savedPlaylists,
     source,
     lastScan,
@@ -1248,6 +1266,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!mode) {
         sleepRef.current = null;
         setSleepState(null);
+        setSleepUntil(null);
         flash('Sleep timer off');
         return;
       }
@@ -1255,6 +1274,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const nextMode: SleepMode = { kind: mode };
         sleepRef.current = nextMode;
         setSleepState(nextMode);
+        setSleepUntil(null);
         flash(mode === 'track' ? 'Stops at end of track' : 'Stops at end of playlist');
         return;
       }
@@ -1263,6 +1283,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       sleepRef.current = nextMode;
       setSleepState(nextMode);
       flash(`Sleep timer ${minutes} min`);
+      // A timer that outlives the session should still stop what is playing
+      // later, so record the deadline alongside the other persisted state.
+      setSleepUntil(nextMode.until);
     },
     [flash],
   );

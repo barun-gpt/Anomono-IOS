@@ -231,6 +231,10 @@ Every file and line was reviewed. The following were real defects:
     tablist, with a hint on the active one.
 42. **The back arrow could become a dead end** when a screen was restored
     without history; it now falls back to the main shell.
+43. **A minutes-based sleep timer vanished on relaunch** — the deadline was
+    never persisted, so the app either forgot it or, worse, the countdown was
+    re-armed from scratch. The deadline is now stored and the remaining time is
+    restored after a cold start.
 
 ## Features added
 
