@@ -62,9 +62,12 @@ export function SyncScreen() {
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <StackHeader title="Sync Local Songs" />
       <ScrollView contentContainerStyle={{ padding: 20, paddingBottom: 48 }}>
-        <Text style={{ color: theme.text, fontFamily: font.bold, fontSize: 28, letterSpacing: -0.6 }}>Every folder</Text>
+        <Text style={{ color: theme.text, fontFamily: font.bold, fontSize: 28, letterSpacing: -0.6 }}>Local music</Text>
         <Text style={{ color: theme.textDim, fontFamily: font.regular, fontSize: 15, lineHeight: 22, marginTop: 8 }}>
-          Anomono watches Music, Downloads, Files, Chrome, WhatsApp, Voice Memos, Bluetooth, Telegram, and Recorder. New audio is added automatically, including files saved from Chrome.
+          Anomono can only read audio you explicitly hand it — iOS keeps other apps’ folders private. Tap Import below to pick songs from the Files app (iCloud Drive, On My iPhone, Downloads, or anything a browser saved into Files).
+        </Text>
+        <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, lineHeight: 20, marginTop: 8 }}>
+          Tip: files can be bulk-selected in the picker, and everything imported stays on this iPhone.
         </Text>
         <View style={{ marginTop: 16, backgroundColor: theme.card, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View style={{ flex: 1 }}>
@@ -74,7 +77,12 @@ export function SyncScreen() {
           <Switch value={player.settings.autoSync} onValueChange={(v) => player.updateSettings({ autoSync: v })} trackColor={{ false: theme.divider, true: theme.accent }} thumbColor="#fff" />
         </View>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-          <Pill icon="sync" label={player.syncing ? 'Scanning…' : 'Scan all folders'} onPress={() => player.startSync(player.library.length ? 'refresh' : 'full')} />
+          <Pill
+            icon="folder-open-outline"
+            label={importing ? 'Importing…' : 'Import files'}
+            onPress={() => void importFiles()}
+          />
+          <Pill icon="sync" label={player.syncing ? 'Scanning…' : 'Refresh demo library'} onPress={() => player.startSync(player.library.length ? 'refresh' : 'full')} />
           <Text style={{ color: theme.textMute, fontSize: 12 }}>Last scan {when}</Text>
         </View>
 

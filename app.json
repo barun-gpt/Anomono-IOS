@@ -15,8 +15,6 @@
         "UIBackgroundModes": [
           "audio"
         ],
-        "NSMicrophoneUsageDescription": "Anomono records voice memos when you tap the recorder.",
-        "NSAppleMusicUsageDescription": "Anomono needs access to your music library to sync local songs.",
         "ITSAppUsesNonExemptEncryption": false
       }
     },
@@ -41,7 +39,7 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "Allow Anomono to record voice memos.",
+          "microphonePermission": false,
           "enableBackgroundPlayback": true
         }
       ],

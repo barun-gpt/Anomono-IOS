@@ -4,6 +4,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { Image } from 'expo-image';
 import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
+import * as SplashScreen from 'expo-splash-screen';
 // Import each weight from its own module: importing the package index pulls all
 // 18 Inter files (~6 MB) into the app bundle even though only 4 are used.
 import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
@@ -30,6 +31,13 @@ import { SyncScreen } from './screens/SyncScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
+/**
+ * Hold the native splash until the JS bundle has painted its first frame.
+ * Without this the app shows a plain background colour for the ~1 s the fonts
+ * take to load, which reads as a flicker between the splash and the UI.
+ */
+void SplashScreen.preventAutoHideAsync().catch(() => {});
+
 export default function App() {
   const [fontsLoaded] = useFonts({
     ...Ionicons.font,
@@ -38,6 +46,10 @@ export default function App() {
     Inter_600SemiBold,
     Inter_700Bold,
   });
+
+  useEffect(() => {
+    if (fontsLoaded) void SplashScreen.hideAsync().catch(() => {});
+  }, [fontsLoaded]);
 
   if (!fontsLoaded) {
     return <View style={{ flex: 1, backgroundColor: '#0A0A0C' }} />;

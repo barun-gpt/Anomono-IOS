@@ -395,18 +395,28 @@ function PlaybackSheet({ visible, onClose }: { visible: boolean; onClose: () => 
         <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15, marginTop: 14 }}>Volume</Text>
         <HSlider value={player.volume} onChange={player.setVolume} />
         <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15, marginTop: 8 }}>Output</Text>
+        {/*
+          iOS routes audio itself: plug in AirPods or press the AirPlay button in
+          Control Center. The app cannot and must not pick a device, so this is a
+          read-only indicator plus a real link to the system picker instructions
+          — previously it was a fake picker that claimed to switch output.
+        */}
         {OUTPUTS.map((d) => (
-          <Pressable
-            accessibilityRole="button"
+          <View
             key={d.id}
-            onPress={() => player.setOutput(d.id)}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}
+            accessibilityRole="text"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, opacity: d.id === player.output ? 1 : 0.55 }}
           >
             <Ionicons name={d.icon as IconName} size={18} color={theme.text} />
             <Text style={{ flex: 1, color: theme.text, fontFamily: font.medium }}>{d.name}</Text>
-            {player.output === d.id ? <Ionicons name="checkmark" size={18} color={theme.accent} /> : null}
-          </Pressable>
+            {d.id === player.output ? (
+              <Text style={{ color: theme.accent, fontFamily: font.semibold, fontSize: 12 }}>Selected</Text>
+            ) : null}
+          </View>
         ))}
+        <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12, lineHeight: 18 }}>
+          Switch devices from Control Center’s AirPlay button or by connecting your headphones — iOS handles routing, and the choice is remembered above.
+        </Text>
         <View style={{ marginTop: 8 }}>
           <Pill label="Preview playlist handoff" icon="play-forward" onPress={player.previewHandoff} />
         </View>

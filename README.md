@@ -196,6 +196,20 @@ Every file and line was reviewed. The following were real defects:
 30. **EQ copy claimed a double-tap** that was never implemented; the label
     control now resets the band with a proper accessibility label, and the web
     build states that its EQ is preview-only.
+31. **The "Output" picker was fake** — tapping AirPods flashed "Playing on
+    AirPods Pro" and changed nothing (iOS owns routing; apps cannot pick a
+    device). It is now an honest indicator with instructions for Control
+    Center's AirPlay picker.
+32. **Sync promised to watch Music, Chrome, WhatsApp and Telegram folders.**
+    iOS sandboxing makes that impossible, and the "scan" only walked a bundled
+    demo catalog. Copy now says exactly that, and the Files import button is on
+    the same row so the real path is one tap away.
+33. **`app.json` requested microphone and Apple Music access** for features the
+    app does not have — an App Review rejection and a surprising prompt. Both
+    usage strings are gone; `expo-audio`'s microphone permission is disabled.
+34. **The native splash disappeared before the JS bundle painted**, leaving a
+    plain colour flash. Splash is now held with `expo-splash-screen` until the
+    first frame is ready.
 
 ## Features added
 

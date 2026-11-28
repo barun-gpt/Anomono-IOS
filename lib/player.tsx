@@ -816,7 +816,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           [folder.id]: { status: 'scanning', found: prev[folder.id]?.found ?? 0 },
         }));
-        await new Promise((r) => setTimeout(r, mode === 'full' ? 280 : 160));
+        // Small deliberate beat so the folder-by-folder progress reads clearly;
+        // the "library" here is the bundled demo catalog, not a device scan.
+        await new Promise((r) => setTimeout(r, mode === 'full' ? 220 : 120));
         const adding = LOCAL_SONGS.filter((s) => {
           if (s.folder !== folder.id || synced.has(s.id)) return false;
           if (mode === 'full') return s.wave !== 2;
@@ -837,10 +839,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setSyncing(false);
       syncingRef.current = false;
       if (added > 0) {
-        flash(`Synced ${added} song${added === 1 ? '' : 's'} from Chrome, Music, and every folder`);
+        flash(`Added ${added} demo song${added === 1 ? '' : 's'} to the library`);
         mark(`Synced ${added} songs across ${FOLDERS.length} folders`);
       } else if (foundBefore > 0) {
-        flash('Library is up to date · Chrome, Music, Files, and more');
+        flash('Demo library is up to date');
       }
       if (!queueRef.current.length) {
         const neon = playlistsRef.current.find((p) => p.id === 'neon-hour');
@@ -1044,23 +1046,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [flash, mark],
   );
 
-  const setOutput = useCallback(
-    (id: OutputId) => {
-      setOutputState(id);
-      const name =
-        id === 'iphone'
-          ? 'iPhone'
-          : id === 'airpods'
-            ? 'AirPods Pro'
-            : id === 'homepod'
-              ? 'HomePod'
-              : id === 'carplay'
-                ? 'CarPlay'
-                : 'Bluetooth Speaker';
-      flash(`Playing on ${name}`);
-    },
-    [flash],
-  );
+  /**
+   * iOS owns audio routing — an app cannot select AirPods over a speaker. This
+   * only records what the user reports using, so the mini player can label it;
+   * it is deliberately *not* a claim that playback was re-routed.
+   */
+  const setOutput = useCallback((id: OutputId) => {
+    setOutputState(id);
+  }, []);
 
   const setEq = useCallback((preset: string, gains: number[]) => {
     setEqPreset(preset);
