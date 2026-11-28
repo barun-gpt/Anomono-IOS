@@ -73,6 +73,19 @@ window.HTMLMediaElement.prototype.pause = () => {};
 window.HTMLMediaElement.prototype.load = () => {};
 // expo-font waits for vendored fonts via the CSS Font Loading API; jsdom has no
 // font engine, so report everything as loaded.
+// expo-font's web loader inspects parsed @font-face rules; jsdom does not expose
+// the CSSOM font interfaces, so provide inert stand-ins.
+window.CSSFontFaceRule = window.CSSFontFaceRule ?? class CSSFontFaceRule {};
+window.FontFace = window.FontFace ?? class FontFace {
+  constructor(family) {
+    this.family = family;
+    this.status = 'loaded';
+  }
+  load() {
+    return Promise.resolve(this);
+  }
+};
+window.CSSStyleSheet.prototype.insertRule = window.CSSStyleSheet.prototype.insertRule ?? (() => 0);
 Object.defineProperty(window.document, 'fonts', {
   configurable: true,
   value: {
