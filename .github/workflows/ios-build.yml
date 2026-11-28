@@ -35,6 +35,7 @@ jobs:
     name: Unsigned simulator build
     needs: typecheck
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -48,8 +49,14 @@ jobs:
         run: node scripts/patch-ios-bundle.mjs --bundle
       - name: Install CocoaPods
         run: |
+          set -o pipefail
+          # `pod install --repo-update` clones the whole CocoaPods/Specs git repo
+          # (~3 GB) and routinely dies in CI with a truncated packfile. The CDN
+          # spec repo is the supported CI path and takes seconds.
+          export COCOAPODS_DISABLE_STATS=1
+          pod repo add-cdn trunk https://cdn.cocoapods.org/ >/dev/null 2>&1 || true
           cd ios
-          pod install --repo-update
+          pod install
       - name: Build for simulator (no signing)
         run: |
           set -o pipefail
@@ -77,6 +84,7 @@ jobs:
     name: Unsigned device .ipa (sideload)
     needs: typecheck
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -89,8 +97,14 @@ jobs:
         run: node scripts/patch-ios-bundle.mjs --bundle
       - name: Install CocoaPods
         run: |
+          set -o pipefail
+          # `pod install --repo-update` clones the whole CocoaPods/Specs git repo
+          # (~3 GB) and routinely dies in CI with a truncated packfile. The CDN
+          # spec repo is the supported CI path and takes seconds.
+          export COCOAPODS_DISABLE_STATS=1
+          pod repo add-cdn trunk https://cdn.cocoapods.org/ >/dev/null 2>&1 || true
           cd ios
-          pod install --repo-update
+          pod install
       - name: Archive without signing
         run: |
           set -o pipefail
