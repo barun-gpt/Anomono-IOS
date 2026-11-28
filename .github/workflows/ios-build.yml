@@ -101,7 +101,9 @@ jobs:
           if [ $status -ne 0 ]; then
             # Chunk the tail into bounded annotations; each message is capped.
             # Grep is what matters here: the tail is dominated by "note:" lines.
-            nl -ba "$RUNNER_TEMP/xcodebuild.log" | grep -E " error: |\*\* .* FAILED|Command PhaseScriptExecution failed" | head -n 10 | fold -w 900 | while IFS= read -r line; do
+            # -A8 matters: SPM prints the failing package and reason on the lines
+            # that follow "Could not resolve package dependencies".
+            grep -A8 -E "error:|\*\* .* FAILED" "$RUNNER_TEMP/xcodebuild.log" | grep -vE "^\s*$" | head -n 22 | fold -w 900 | while IFS= read -r line; do
               echo "::error title=xcodebuild::$line"
             done
             exit $status
@@ -182,7 +184,9 @@ jobs:
           grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/xcodebuild.log" | tail -n 20 || true
           if [ $status -ne 0 ]; then
             # Grep is what matters here: the tail is dominated by "note:" lines.
-            nl -ba "$RUNNER_TEMP/xcodebuild.log" | grep -E " error: |\*\* .* FAILED|Command PhaseScriptExecution failed" | head -n 10 | fold -w 900 | while IFS= read -r line; do
+            # -A8 matters: SPM prints the failing package and reason on the lines
+            # that follow "Could not resolve package dependencies".
+            grep -A8 -E "error:|\*\* .* FAILED" "$RUNNER_TEMP/xcodebuild.log" | grep -vE "^\s*$" | head -n 22 | fold -w 900 | while IFS= read -r line; do
               echo "::error title=xcodebuild::$line"
             done
             exit $status
