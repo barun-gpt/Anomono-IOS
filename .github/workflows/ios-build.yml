@@ -6,6 +6,11 @@ name: iOS build
 on:
   workflow_dispatch:
 
+permissions:
+  # Needed to publish the .ipa to a Release, which — unlike the run's artifact
+  # zip — can be downloaded with a plain browser click.
+  contents: write
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -34,7 +39,17 @@ jobs:
   simulator:
     name: Unsigned simulator build
     needs: typecheck
-    runs-on: macos-15
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      # Precompiled Expo modules resolve Swift packages over the network during
+      # xcodebuild ("Could not resolve package dependencies") on these runners,
+      # so build every module from source instead.
+      EXPO_USE_PRECOMPILED_MODULES: '0'
+      # Building RN from source means its headers live in the checkout rather
+      # than in Pods/Headers/Public. expo-modules-jsi's own Package.swift reads
+      # this to find them; without it its xcframework phase fails.
+      REACT_NATIVE_PATH: ${{ github.workspace }}/node_modules/react-native
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -44,15 +59,38 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - name: Prebuild iOS project
         run: npx expo prebuild --platform ios --no-install
-      - name: Embed JS so the app runs without the Metro dev server
-        run: node scripts/patch-ios-bundle.mjs --bundle
       - name: Install CocoaPods
+        # `shell: bash` here replaces GitHub's default `bash -e`, which would
+        # abort on the failing command before any diagnostics could run.
+        shell: bash {0}
         run: |
+          export COCOAPODS_DISABLE_STATS=1
+          echo "ruby: $(ruby -v)"
+          echo "pod: $(pod --version 2>&1)"
+          echo "xcode: $(xcodebuild -version | head -1)"
           cd ios
-          pod install --repo-update
+          if pod install > "$RUNNER_TEMP/pod-install.log" 2>&1; then
+            tail -n 5 "$RUNNER_TEMP/pod-install.log"
+            exit 0
+          fi
+          tail -n 30 "$RUNNER_TEMP/pod-install.log"
+          # Annotations are readable over the API even when job logs are not.
+          while IFS= read -r line; do
+            echo "::error title=pod install::$line"
+          done < <(tail -n 10 "$RUNNER_TEMP/pod-install.log")
+          exit 1
+      - name: Upload CocoaPods diagnostics
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pod-install-log-sim
+          path: ${{ runner.temp }}/pod-install.log
+          if-no-files-found: ignore
+          retention-days: 5
+
       - name: Build for simulator (no signing)
+        shell: bash {0}
         run: |
-          set -o pipefail
           xcodebuild \
             -workspace ios/Anomono.xcworkspace \
             -scheme Anomono \
@@ -62,7 +100,19 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          grep -E "error:|\*\* BUILD" "$RUNNER_TEMP/xcodebuild.log" | tail -n 20 || true
+          if [ $status -ne 0 ]; then
+            # Chunk the tail into bounded annotations; each message is capped.
+            # Grep is what matters here: the tail is dominated by "note:" lines.
+            # -A8 matters: SPM prints the failing package and reason on the lines
+            # that follow "Could not resolve package dependencies".
+            grep -A8 -E "error:|\*\* .* FAILED" "$RUNNER_TEMP/xcodebuild.log" | grep -vE "^\s*$" | head -n 22 | fold -w 900 | while IFS= read -r line; do
+              echo "::error title=xcodebuild::$line"
+            done
+            exit $status
+          fi
       - name: Zip simulator app
         run: |
           cd build/Build/Products/Release-iphonesimulator
@@ -76,7 +126,11 @@ jobs:
   unsigned-ipa:
     name: Unsigned device .ipa (sideload)
     needs: typecheck
-    runs-on: macos-15
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      EXPO_USE_PRECOMPILED_MODULES: '0'
+      REACT_NATIVE_PATH: ${{ github.workspace }}/node_modules/react-native
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -85,15 +139,38 @@ jobs:
           cache: npm
       - run: npm ci --legacy-peer-deps
       - run: npx expo prebuild --platform ios --no-install
-      - name: Embed JS so the app runs without the Metro dev server
-        run: node scripts/patch-ios-bundle.mjs --bundle
       - name: Install CocoaPods
+        # `shell: bash` here replaces GitHub's default `bash -e`, which would
+        # abort on the failing command before any diagnostics could run.
+        shell: bash {0}
         run: |
+          export COCOAPODS_DISABLE_STATS=1
+          echo "ruby: $(ruby -v)"
+          echo "pod: $(pod --version 2>&1)"
+          echo "xcode: $(xcodebuild -version | head -1)"
           cd ios
-          pod install --repo-update
+          if pod install > "$RUNNER_TEMP/pod-install.log" 2>&1; then
+            tail -n 5 "$RUNNER_TEMP/pod-install.log"
+            exit 0
+          fi
+          tail -n 30 "$RUNNER_TEMP/pod-install.log"
+          # Annotations are readable over the API even when job logs are not.
+          while IFS= read -r line; do
+            echo "::error title=pod install::$line"
+          done < <(tail -n 10 "$RUNNER_TEMP/pod-install.log")
+          exit 1
+      - name: Upload CocoaPods diagnostics
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pod-install-log-ipa
+          path: ${{ runner.temp }}/pod-install.log
+          if-no-files-found: ignore
+          retention-days: 5
+
       - name: Archive without signing
+        shell: bash {0}
         run: |
-          set -o pipefail
           xcodebuild \
             -workspace ios/Anomono.xcworkspace \
             -scheme Anomono \
@@ -107,7 +184,25 @@ jobs:
             CODE_SIGN_ENTITLEMENTS="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
             DEVELOPMENT_TEAM="" \
-            archive
+            archive > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+          status=$?
+          grep -E "error:|\*\* ARCHIVE" "$RUNNER_TEMP/xcodebuild.log" | tail -n 20 || true
+          if [ $status -ne 0 ]; then
+            # Grep is what matters here: the tail is dominated by "note:" lines.
+            # -A8 matters: SPM prints the failing package and reason on the lines
+            # that follow "Could not resolve package dependencies".
+            grep -A8 -E "error:|\*\* .* FAILED" "$RUNNER_TEMP/xcodebuild.log" | grep -vE "^\s*$" | head -n 22 | fold -w 900 | while IFS= read -r line; do
+              echo "::error title=xcodebuild::$line"
+            done
+            exit $status
+          fi
+      - name: Verify the bundle is actually inside the app
+        run: |
+          APP=build/Anomono.xcarchive/Products/Applications/Anomono.app
+          test -f "$APP/main.jsbundle" && echo "main.jsbundle present ($(wc -c < "$APP/main.jsbundle") bytes)" || {
+            echo "::error title=missing bundle::Anomono.app has no main.jsbundle — the app would launch to a red screen"; exit 1; }
+          test -d "$APP/assets" && echo "assets present" || echo "::warning::no assets directory in the app bundle"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
       - name: Package Payload/Anomono.app into Anomono.ipa
         run: |
           mkdir -p out/Payload
@@ -119,3 +214,11 @@ jobs:
           name: Anomono-unsigned-ipa
           path: out/Anomono-unsigned.ipa
           retention-days: 30
+      - name: Publish .ipa to the release channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create ios-latest out/Anomono-unsigned.ipa \
+            --title "Anomono — latest unsigned iOS build" \
+            --notes "Unsigned device build from commit ${{ github.sha }}, with the Release JS bundle inside. Sideload it with AltStore or Sideloadly, which re-sign it with your own Apple ID — iOS refuses to install it as-is." 
