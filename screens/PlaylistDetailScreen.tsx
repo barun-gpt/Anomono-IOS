@@ -1,3 +1,4 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -7,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArchCover } from '../components/ArchCover';
 import { StackHeader } from '../components/Header';
 import { SelectionBar } from '../components/SelectionBar';
-import { EmptyState, OptionRow, Pill, Press, SongRow, useDock } from '../components/ui';
+import { EmptyState, OptionRow, Pill, Press, SongRow } from '../components/ui';
 import { getSong, playlistArt } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
@@ -16,8 +17,6 @@ import { Cover } from '../components/ui';
 
 export function PlaylistDetailScreen() {
   const { theme } = useTheme();
-  const dock = useDock();
-  void dock; // kept for layout parity with the other stack screens
   const player = usePlayer();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const route = useRoute<RouteProp<RootStackParamList, 'Playlist'>>();
@@ -143,16 +142,24 @@ export function PlaylistDetailScreen() {
               const on = picked.includes(item.id);
               const inList = pl.songIds.includes(item.id);
               return (
-                <Press onPress={() => setPicked((prev) => (prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]))}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}>
+                <Press
+                  disabled={inList}
+                  label={inList ? `${item.title} is already in ${pl.name}` : undefined}
+                  onPress={() => setPicked((prev) => (prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id]))}
+                >
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, opacity: inList ? 0.45 : 1 }}>
                     <Cover uri={item.artwork} fallback={item.fallback} style={{ width: 44, height: 44, borderRadius: 10 }} />
                     <View style={{ flex: 1 }}>
                       <Text numberOfLines={1} style={{ color: theme.text, fontFamily: font.medium }}>{item.title}</Text>
                       <Text numberOfLines={1} style={{ color: theme.textMute, fontSize: 12 }}>{item.artist}</Text>
                     </View>
-                    <Text style={{ color: on ? theme.accent : inList ? theme.textMute : theme.textDim }}>
-                      {inList ? 'In playlist' : on ? 'Added' : 'Add'}
-                    </Text>
+                    {inList ? (
+                      <Text style={{ color: theme.textMute, fontSize: 12 }}>In playlist</Text>
+                    ) : (
+                      // Previously a song that was already in the playlist still
+                      // toggled into the selection, so "Add 3" could add zero.
+                      <Ionicons name={on ? 'checkmark-circle' : 'add-circle-outline'} size={22} color={on ? theme.accent : theme.textDim} />
+                    )}
                   </View>
                 </Press>
               );

@@ -221,6 +221,8 @@ Every file and line was reviewed. The following were real defects:
     both orders in sync.
 38. **Clearing the queue kept the audio loop playing** with no mini player to
     stop it. It now pauses the engine and clears lock-screen controls.
+39. **"Add songs" let you select songs already in the playlist**, so an "Add 3"
+    button could add nothing. Those rows are now disabled and labelled.
 
 ## Features added
 
