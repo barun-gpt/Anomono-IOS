@@ -13,7 +13,7 @@ import { AudioEngine, type EngineSnapshot } from './audioEngine';
 import { loopIndexFor } from './audio';
 import { BUILT_IN, FOLDERS, LOCAL_SONGS, ONLINE_SONGS, getSong } from './catalog';
 import { presetById } from './eq';
-import { setHapticsEnabled } from './haptics';
+import { setHapticsEnabled, success } from './haptics';
 import { cancelDownload, downloadSong, removeLocalFile } from './downloads';
 import type {
   Activity,
@@ -1125,6 +1125,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           delete inProgressRef.current[song.id];
           setDownloads((prev) => [...new Set([...prev, song.id])]);
           setDownloadMeta((prev) => ({ ...prev, [song.id]: entry }));
+          success();
           flash(`Downloaded ${song.title}`);
           mark(`Downloaded ${song.title}`);
         },

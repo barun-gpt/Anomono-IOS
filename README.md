@@ -243,6 +243,10 @@ Every file and line was reviewed. The following were real defects:
 45. **Imported songs requested artwork at an empty URI.** `source={{ uri: '' }}`
     fires a failing image request per row (and a stray page request on web);
     covers now render the gradient fallback when there is no artwork.
+46. **`components/PlayerArt.tsx` was 203 lines of dead code** (an older circular
+    seek control never imported by any screen). Deleted.
+47. **Haptics only ever tapped.** Downloads and imports now give a success
+    haptic, which is how iOS confirms a completed save.
 
 ## Features added
 

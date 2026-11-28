@@ -15,6 +15,10 @@ export function tap() {
   Haptics.selectionAsync().catch(() => {});
 }
 
+/**
+ * Kept for callers that want a stronger confirmation than `tap()`. These are
+ * currently unused by the UI, so they stay tiny and side-effect-free.
+ */
 export function impact() {
   if (!enabled) return;
   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});

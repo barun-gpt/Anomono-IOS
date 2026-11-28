@@ -7,6 +7,7 @@ import { Pill } from '../components/ui';
 import type { IconName } from '../components/ui';
 import { FOLDERS } from '../lib/catalog';
 import { persistImport } from '../lib/downloads';
+import { success } from '../lib/haptics';
 import { dateLabel } from '../lib/format';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
@@ -49,6 +50,7 @@ export function SyncScreen() {
         }
       }
       if (added) {
+        success();
         player.flash(`Imported ${added} song${added === 1 ? '' : 's'}`);
       }
     } catch {
