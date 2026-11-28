@@ -249,7 +249,11 @@ jobs:
               -disableAutomaticPackageResolution -skipPackagePluginValidation -skipMacroValidation \
               > "$RUNNER_TEMP/nested.log" 2>&1 || {
             echo "::error title=probe::nested xcodebuild failed (this is the ExpoModulesJSI phase)"
-            grep -iE "error|resolve|could not|unable" "$RUNNER_TEMP/nested.log" | head -n 5 | fold -w 900 | while IFS= read -r l; do echo "::error title=nested:${{ matrix.label }}::$l"; done
+            for l in $(grep -n -A3 "Could not resolve" "$RUNNER_TEMP/nested.log" | cut -d: -f2- | head -n 8 | tr '\n' '|' | tr '|' '\n'); do
+              echo "::error title=nested:${{ matrix.label }}::$l"
+            done
+            echo "--- full context ---"
+            sed -n "$(( $(grep -n 'Could not resolve' "$RUNNER_TEMP/nested.log" | head -1 | cut -d: -f1) - 3 )),+12p" "$RUNNER_TEMP/nested.log" | head -n 16
             exit 1; }
           echo "::notice title=probe::nested xcodebuild OK (${{ matrix.label }})"
       - name: resolve SPM only
