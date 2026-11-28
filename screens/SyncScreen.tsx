@@ -190,7 +190,7 @@ export function SyncScreen() {
             {importing ? <ActivityIndicator color={theme.textMute} /> : null}
           </View>
           <Text style={{ color: theme.textMute, fontSize: 12, marginTop: 10 }}>
-            {player.importedCount} in library · {player.downloads.length} downloaded
+            {player.importedCount} songs in your library
           </Text>
         </View>
 

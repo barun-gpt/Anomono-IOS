@@ -106,6 +106,8 @@ export function Press({
   children,
   onPress,
   onLongPress,
+  onPressIn,
+  onPressOut,
   style,
   fill,
   disabled,
@@ -114,6 +116,8 @@ export function Press({
   children: React.ReactNode;
   onPress?: () => void;
   onLongPress?: () => void;
+  onPressIn?: () => void;
+  onPressOut?: () => void;
   style?: StyleProp<ViewStyle>;
   fill?: boolean;
   disabled?: boolean;
@@ -138,9 +142,11 @@ export function Press({
       }}
       onPressIn={() => {
         scale.value = withSpring(0.94, { damping: 16, stiffness: 320 });
+        onPressIn?.();
       }}
       onPressOut={() => {
         scale.value = withSpring(1, { damping: 14, stiffness: 240 });
+        onPressOut?.();
       }}
     >
       <Animated.View style={[style, anim, disabled ? { opacity: 0.4 } : null]}>{children}</Animated.View>
@@ -152,7 +158,7 @@ export function GlassIcon({ name, onPress, label }: { name: IconName; onPress?: 
   const { theme } = useTheme();
   return (
     <Press onPress={onPress} label={label}>
-      <Glass radius={21} intensity={40} style={styles.iconBtn}>
+      <Glass radius={22} intensity={40} style={styles.iconBtn}>
         <Ionicons name={name} size={20} color={theme.text} />
       </Glass>
     </Press>
@@ -254,22 +260,42 @@ export function SongRow({
 }) {
   const { theme } = useTheme();
   const sel = useSelection();
-  const { current, isPlaying, isFav, toggleFavourite, inProgress, downloads, playSong, setRepeatMode, repeat } = usePlayer();
+  const { current, isPlaying, inProgress, downloads } = usePlayer();
   const active = current?.id === song.id;
   const selected = sel.has(song.id);
-  const sub = subtitle ?? `${song.artist} · ${song.origin === 'online' ? 'Online' : folderLabel(song.folder)}`;
+  /**
+   * Title is the primary line and artist/album is secondary. This was inverted
+   * before: the row rendered the *album* prominently with the song title in the
+   * small line, which made every list read backwards.
+   */
+  const sub = subtitle ?? `${song.artist}${song.album ? ` · ${song.album}` : ''}`;
   const dl = inProgress[song.id];
+
   return (
-    <View style={[styles.row, { backgroundColor: active ? theme.card : 'transparent' }]}>
+    <View
+      style={[
+        styles.row,
+        {
+          backgroundColor: active ? theme.card : 'transparent',
+          // Extra right padding so the ⋯ button never sits against the edge or
+          // collides with the duration text.
+          paddingRight: 6,
+        },
+      ]}
+    >
       <Press
         onPress={() => (sel.active ? sel.toggle(song.id) : onPress())}
         onLongPress={() => (onLongPress ? onLongPress() : sel.start(song.id))}
         label={`Play ${song.title}`}
         fill
       >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
           {sel.active ? (
-            <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={22} color={selected ? theme.accent : theme.textMute} />
+            <Ionicons
+              name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+              size={22}
+              color={selected ? theme.accent : theme.textMute}
+            />
           ) : null}
           <View style={[styles.thumb, { backgroundColor: song.fallback }]}>
             <Cover uri={song.artwork} fallback={song.fallback} style={StyleSheet.absoluteFill} />
@@ -279,7 +305,7 @@ export function SongRow({
               </View>
             ) : null}
           </View>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={{ color: theme.text, fontFamily: active ? font.semibold : font.medium, fontSize: 16 }}>
               {song.title}
               {song.explicit ? <Text style={{ color: theme.textMute, fontSize: 11 }}>  E</Text> : null}
@@ -290,20 +316,9 @@ export function SongRow({
           </View>
         </View>
       </Press>
+      {/* Only the trailing slot remains: favourite and repeat moved into the ⋯
+          sheet, where they belong, so the row has one clear action besides play. */}
       <View style={styles.meta}>
-        <Press onPress={() => toggleFavourite(song.id)} label="Favourite" style={styles.slot}>
-          <Ionicons name={isFav(song.id) ? 'heart' : 'heart-outline'} size={18} color={isFav(song.id) ? theme.accent : theme.textMute} />
-        </Press>
-        <Press
-          onPress={() => {
-            playSong(song);
-            if (repeat !== 'one') setRepeatMode('one');
-          }}
-          label="Repeat this song"
-          style={styles.slot}
-        >
-          <Ionicons name="repeat" size={16} color={active && repeat === 'one' ? theme.accent : theme.textMute} />
-        </Press>
         {trailing}
         <Text style={[styles.time, { color: theme.textMute, fontFamily: font.medium }]}>{clock(song.duration)}</Text>
       </View>
@@ -373,57 +388,91 @@ export function HSlider({
   value,
   onChange,
   onActiveChange,
+  onScrubStart,
+  onScrubEnd,
   center = false,
   step,
+  big = false,
 }: {
   value: number;
   onChange: (v: number) => void;
   onActiveChange?: (active: boolean) => void;
+  /** Fired once when the finger lands, before any movement. */
+  onScrubStart?: () => void;
+  /** Fired once when the finger lifts, with the final value. */
+  onScrubEnd?: (v: number) => void;
   /** Bi-directional slider: 0.5 is the middle, so e.g. EQ gain can go +/-. */
   center?: boolean;
   /** Optional increment so keyboard/AT users still get usable granularity. */
   step?: number;
+  /** Taller track and thumb — for the main seek bar, where the target is a thumb. */
+  big?: boolean;
 }) {
   const { theme } = useTheme();
   const [w, setW] = React.useState(1);
   const [dragging, setDragging] = React.useState(false);
   // While a finger is down the thumb must follow the finger, not the stale
-  // playback/volume value that is still being re-rendered from state.
+  // playback value that keeps re-rendering from the 100ms progress tick.
   const [dragValue, setDragValue] = React.useState(value);
+  const dragValueRef = React.useRef(value);
   React.useEffect(() => {
     if (!dragging) setDragValue(value);
   }, [dragging, value]);
   const shown = Math.min(1, Math.max(0, dragging ? dragValue : value));
   const quantize = (v: number) => (step ? Math.round(v / step) * step : v);
-  const update = (x: number) => {
-    const next = quantize(Math.min(1, Math.max(0, x / Math.max(1, w))));
-    setDragValue(next);
-    onChange(next);
-  };
-  const begin = () => {
+
+  const compute = (x: number) => quantize(Math.min(1, Math.max(0, x / Math.max(1, w))));
+
+  /**
+   * A seek bar must NOT jump when the finger merely lands on it: the user is
+   * aiming for a thumb that is 14pt wide. We only commit a position once the
+   * finger has actually moved, or on release after a deliberate tap.
+   */
+  const begin = (x: number) => {
+    dragValueRef.current = value;
     setDragValue(value);
     setDragging(true);
     onActiveChange?.(true);
+    onScrubStart?.();
+    // A tap far from the thumb is still a seek; a tap near it is not.
+    if (Math.abs(compute(x) - value) > 0.02) {
+      dragValueRef.current = compute(x);
+      setDragValue(compute(x));
+    }
+  };
+  const move = (x: number) => {
+    const next = compute(x);
+    dragValueRef.current = next;
+    setDragValue(next);
+    onChange(next);
   };
   const end = () => {
+    const final = dragValueRef.current;
     setDragging(false);
     onActiveChange?.(false);
+    onChange(final);
+    onScrubEnd?.(final);
   };
+
+  const trackH = big ? 6 : 4;
+  const thumb = big ? 20 : 14;
+
   return (
     <View
-      style={{ height: 32, justifyContent: 'center' }}
+      style={{ height: big ? 44 : 32, justifyContent: 'center' }}
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
       onStartShouldSetResponder={() => true}
       onMoveShouldSetResponder={() => true}
-      onResponderGrant={(e) => {
-        begin();
-        update(e.nativeEvent.locationX);
-      }}
-      onResponderMove={(e) => update(e.nativeEvent.locationX)}
+      // Keep the gesture once granted: without this a vertical scroll stealing
+      // the responder mid-drag aborts the seek and (worse) leaves `seeking` on.
+      onResponderTerminationRequest={() => false}
+      onResponderGrant={(e) => begin(e.nativeEvent.locationX)}
+      onResponderMove={(e) => move(e.nativeEvent.locationX)}
       onResponderRelease={end}
       onResponderTerminate={end}
       accessible
       accessibilityRole="adjustable"
+      accessibilityLabel="Seek"
       accessibilityValue={{ min: 0, max: 100, now: Math.round(shown * 100) }}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => {
@@ -432,7 +481,7 @@ export function HSlider({
         onChange(quantize(Math.min(1, Math.max(0, next))));
       }}
     >
-      <View style={{ height: 4, borderRadius: 2, backgroundColor: theme.track, overflow: 'hidden' }}>
+      <View style={{ height: trackH, borderRadius: trackH / 2, backgroundColor: theme.track, overflow: 'hidden' }}>
         {center ? (
           <>
             <View
@@ -440,25 +489,26 @@ export function HSlider({
                 position: 'absolute',
                 left: `${Math.min(50, shown * 100)}%`,
                 width: `${Math.abs(shown - 0.5) * 100}%`,
-                height: 4,
+                height: trackH,
                 backgroundColor: theme.fill,
               }}
             />
-            <View style={{ position: 'absolute', left: '50%', width: 1, height: 4, backgroundColor: theme.textMute, opacity: 0.5 }} />
+            <View style={{ position: 'absolute', left: '50%', width: 1, height: trackH, backgroundColor: theme.textMute, opacity: 0.5 }} />
           </>
         ) : (
-          <View style={{ width: `${Math.round(shown * 100)}%`, height: 4, backgroundColor: theme.fill }} />
+          <View style={{ width: `${Math.round(shown * 100)}%`, height: trackH, backgroundColor: theme.fill }} />
         )}
       </View>
       <View
         style={{
           position: 'absolute',
           left: `${Math.round(shown * 100)}%`,
-          marginLeft: -7,
-          width: 14,
-          height: 14,
-          borderRadius: 7,
+          marginLeft: -thumb / 2,
+          width: thumb,
+          height: thumb,
+          borderRadius: thumb / 2,
           backgroundColor: theme.fill,
+          transform: [{ scale: dragging ? 1.25 : 1 }],
         }}
       />
     </View>
@@ -466,16 +516,27 @@ export function HSlider({
 }
 
 const styles = StyleSheet.create({
-  iconBtn: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center' },
+  iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   pillInner: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  pillSolid: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999 },
-  pillGlass: { paddingHorizontal: 12, paddingVertical: 8 },
+  // minHeight 44 keeps every pill a full-size touch target on iOS.
+  pillSolid: { paddingHorizontal: 14, minHeight: 44, justifyContent: 'center', borderRadius: 999 },
+  pillGlass: { paddingHorizontal: 14, minHeight: 44, justifyContent: 'center' },
   fill: { flex: 1, minWidth: 0 },
-  row: { width: '100%', flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingRight: 4, paddingLeft: 8, borderRadius: 16 },
-  meta: { width: 124, marginLeft: 'auto', flexShrink: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
-  slot: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
-  time: { width: 46, fontSize: 13, textAlign: 'right', fontVariant: ['tabular-nums'] },
-  thumb: { width: 52, height: 52, borderRadius: 12, overflow: 'hidden' },
+  row: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    // 12pt vertical: rows stay comfortable without letting a long title push
+    // into the trailing controls.
+    paddingVertical: 10,
+    paddingLeft: 8,
+    borderRadius: 16,
+    gap: 6,
+  },
+  meta: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2 },
+  slot: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  time: { width: 44, fontSize: 12, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  thumb: { width: 52, height: 52, borderRadius: 12, overflow: 'hidden', flexShrink: 0 },
   thumbEq: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.28)' },
   heart: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
 });

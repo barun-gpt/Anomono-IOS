@@ -13,10 +13,15 @@ import Animated, {
 import { font, useTheme } from '../lib/theme';
 import { Glass, useDock } from './ui';
 
+/**
+ * Three primary destinations. "Online Music" was removed: the app is a local
+ * player, so a tab of demo streams was the wrong thing in the primary nav.
+ * "Library" replaces it and is where albums/artists/playlists/favourites live.
+ */
 const TABS = [
   { label: 'Tracks', icon: 'musical-notes' as const },
-  { label: 'Playlist', icon: 'albums-outline' as const },
-  { label: 'Online Music', icon: 'globe-outline' as const },
+  { label: 'Library', icon: 'albums-outline' as const },
+  { label: 'Playlist', icon: 'list' as const },
 ];
 
 export function GlassTabBar({ index, onChange }: { index: number; onChange: (i: number) => void }) {

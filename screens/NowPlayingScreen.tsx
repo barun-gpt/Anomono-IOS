@@ -1,12 +1,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import React, { useState } from 'react';
-import { FlatList, Pressable, Text, View, useWindowDimensions } from 'react-native';
+import { FlatList, Pressable, Share, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useChrome } from '../components/chrome';
 import { ArchCover } from '../components/ArchCover';
+import { NowPlayingMenu } from '../components/NowPlayingMenu';
 import { GlassIcon, HSlider, Pill, Press } from '../components/ui';
-import { dotTime, clock } from '../lib/format';
+import { clock, dotTime } from '../lib/format';
 import { lyricsFor } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
@@ -17,8 +17,8 @@ export function NowPlayingScreen() {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const nav = useNavigation();
-  const chrome = useChrome();
   const player = usePlayer();
+  const [menu, setMenu] = useState(false);
   const pos = player.progress;
   const win = useWindowDimensions();
   const width = Math.min(win.width, 480);
@@ -42,8 +42,13 @@ export function NowPlayingScreen() {
     );
   }
 
-  // Real duration from the queue entry (the demo loop is shorter than the song).
-  const total = song.duration || player.duration || 0;
+  /**
+   * The length actually loaded. An imported track is queued with a placeholder
+   * duration of 1s until AVFoundation reports the real one, so preferring the
+   * queue entry made the ratio divide by ~1 and the bar could not be dragged.
+   * The engine's measured duration now takes priority.
+   */
+  const total = player.duration > 0 ? player.duration : song.duration || 0;
   const ratio = total ? Math.min(1, pos / total) : 0;
   const shown = remain ? Math.max(0, total - pos) : pos;
   const lyrics = lyricsFor(song);
@@ -58,7 +63,7 @@ export function NowPlayingScreen() {
         <Text style={{ color: theme.textMute, fontFamily: font.medium, fontSize: 12 }} numberOfLines={1}>
           {player.source?.name ?? 'Anomono'}
         </Text>
-        <GlassIcon name="ellipsis-horizontal" onPress={chrome.openMenu} label="Menu" />
+        <GlassIcon name="ellipsis-horizontal" onPress={() => setMenu(true)} label="Song options" />
       </View>
 
       <View style={{ flex: 1 }}>
@@ -169,8 +174,10 @@ export function NowPlayingScreen() {
           </Press>
         </View>
         <HSlider
+          big
           value={ratio}
           onActiveChange={player.setSeeking}
+          onScrubEnd={(v) => player.seekTo(v * total)}
           onChange={(v) => player.seekTo(v * total)}
         />
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4, marginTop: -2 }}>
@@ -214,33 +221,15 @@ export function NowPlayingScreen() {
         <SideIcon name="list" on={mode === 'queue'} onPress={() => setMode(mode === 'queue' ? 'player' : 'queue')} />
       </View>
 
-      <View style={{ paddingBottom: Math.max(insets.bottom, 12), paddingTop: 8 }}>
-        <FlatList
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
-          data={[
-            { key: 'r1', node: <Pill icon="repeat" label="Repeat 1 song" active={player.repeat === 'one'} onPress={() => player.setRepeatMode('one')} /> },
-            { key: 'ra', node: <Pill icon="repeat" label="Repeat all tracks" active={player.repeat === 'all'} onPress={() => player.setRepeatMode('all')} /> },
-            { key: 'fav', node: <Pill icon={player.isFav(song.id) ? 'heart' : 'heart-outline'} label="Favourites" active={player.isFav(song.id)} onPress={() => player.toggleFavourite(song.id)} /> },
-            {
-              key: 'dl',
-              node: (
-                <Pill
-                  icon="download-outline"
-                  label={player.downloads.includes(song.id) ? 'On iPhone' : player.inProgress[song.id] != null ? 'Downloading' : 'Download'}
-                  onPress={() => player.download(song)}
-                />
-              ),
-            },
-            { key: 'rate', node: <Pill icon="speedometer-outline" label={`${player.rate}x`} onPress={chrome.openRate} /> },
-            { key: 'ly', node: <Pill icon="text-outline" label="Lyrics" active={mode === 'lyrics'} onPress={() => setMode(mode === 'lyrics' ? 'player' : 'lyrics')} /> },
-            { key: 'off', node: <Pill icon="moon-outline" label="Screen Off" onPress={() => player.setScreenOff(true)} /> },
-          ]}
-          keyExtractor={(item) => item.key}
-          renderItem={({ item }) => item.node}
-        />
-      </View>
+      <View style={{ paddingBottom: Math.max(insets.bottom, 14) }} />
+
+      <NowPlayingMenu
+        visible={menu}
+        onClose={() => setMenu(false)}
+        song={song}
+        mode={mode}
+        onLyrics={() => setMode(mode === 'lyrics' ? 'player' : 'lyrics')}
+      />
     </View>
   );
 }

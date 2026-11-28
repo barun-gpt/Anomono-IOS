@@ -95,14 +95,6 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
           setMenu(false);
           setThemes(true);
         }}
-        onSleep={() => {
-          setMenu(false);
-          setSleep(true);
-        }}
-        onPlayback={() => {
-          setMenu(false);
-          setPlayback(true);
-        }}
         onSettings={() => {
           setMenu(false);
           setSettingsOpen(true);
@@ -110,10 +102,6 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
         onRate={() => {
           setMenu(false);
           setRateOpen(true);
-        }}
-        onAdd={(id) => {
-          setMenu(false);
-          setAddId(id);
         }}
       />
       <ThemeSheet visible={themes} onClose={() => setThemes(false)} />
@@ -132,20 +120,14 @@ function OverflowMenu({
   visible,
   onClose,
   onThemes,
-  onSleep,
-  onPlayback,
   onSettings,
   onRate,
-  onAdd,
 }: {
   visible: boolean;
   onClose: () => void;
   onThemes: () => void;
-  onSleep: () => void;
-  onPlayback: () => void;
   onSettings: () => void;
   onRate: () => void;
-  onAdd: (id: string) => void;
 }) {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -164,67 +146,31 @@ function OverflowMenu({
     onClose();
     fn();
   };
-  const song = player.current;
-  const album = song
-    ? player.playlists.find((p) => p.id === song.albumId) ??
-      player.playlists.find((p) => p.kind !== 'smart' && p.kind !== 'user' && p.songIds.includes(song.id))
-    : undefined;
+
+  /**
+   * The app-wide menu is now *navigation only*.
+   *
+   * Everything song-specific (favourite, repeat, add to playlist, play next,
+   * share, sort) left this menu: per-song actions belong in the ⋯ sheet of the
+   * song you are looking at, and playback settings belong in Settings or on the
+   * Now Playing screen. This panel no longer renders differently depending on
+   * what happens to be playing, which is what made it unpredictable.
+   */
   return (
     <View style={[StyleSheet.absoluteFill, { zIndex: 80 }]}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-      <Animated.View style={[{ position: 'absolute', top: insets.top + 78, right: 16, width: 292 }, anim]}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close menu" />
+      <Animated.View style={[{ position: 'absolute', top: insets.top + 78, right: 16, width: 268 }, anim]}>
         <Glass radius={22} intensity={70} float style={{ paddingVertical: 6 }}>
-          <MenuRow icon="cloud-download-outline" label="Downloads" detail={String(player.downloads.length)} onPress={() => go(() => nav.navigate('Downloads'))} />
-          <MenuRow icon="folder-open-outline" label="Import local music" detail={String(player.importedCount)} onPress={() => go(() => nav.navigate('Sync'))} />
-          <MenuRow icon="speedometer-outline" label="Playback Speed" detail={`${player.rate}x`} onPress={onRate} />
-          <MenuRow icon="color-palette-outline" label="Themes" detail={theme.name} onPress={onThemes} />
-          <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 4 }} />
-          <MenuRow icon="options-outline" label="Equalizer" detail={player.eqPreset === 'flat' ? 'Flat' : player.eqPreset} onPress={() => go(() => nav.navigate('Equalizer'))} />
-          <MenuRow icon="timer-outline" label="Sleep Timer" onPress={onSleep} />
-          <MenuRow icon="moon-outline" label="Screen Off" detail="Keeps playing" onPress={() => go(() => player.setScreenOff(true))} />
-          <MenuRow icon="phone-portrait-outline" label="Playback" onPress={onPlayback} />
-          <MenuRow icon="settings-outline" label="Settings" onPress={onSettings} />
           <MenuRow
-            icon="swap-vertical"
-            label="Sort Tracks"
-            detail={player.settings.sort}
-            onPress={() => {
-              const order = ['added', 'title', 'artist', 'duration'] as const;
-              const n = order[(order.indexOf(player.settings.sort) + 1) % order.length];
-              player.updateSettings({ sort: n });
-              player.flash(`Sorted by ${n}`);
-              onClose();
-            }}
+            icon="folder-open-outline"
+            label="Import local music"
+            detail={player.folders.length ? `${player.folders.length} folders` : undefined}
+            onPress={() => go(() => nav.navigate('Sync'))}
           />
-          {song ? (
-            <>
-              <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 4 }} />
-              <MenuRow icon="repeat" label="Repeat 1 song" detail={player.repeat === 'one' ? 'On' : undefined} onPress={() => { player.setRepeatMode('one'); onClose(); }} />
-              <MenuRow icon="repeat" label="Repeat all tracks" detail={player.repeat === 'all' ? 'On' : undefined} onPress={() => { player.setRepeatMode('all'); onClose(); }} />
-              <MenuRow
-                icon={player.isFav(song.id) ? 'heart' : 'heart-outline'}
-                label={player.isFav(song.id) ? 'Unfavourite' : 'Favourite'}
-                onPress={() => {
-                  player.toggleFavourite(song.id);
-                  onClose();
-                }}
-              />
-              <MenuRow icon="add-circle-outline" label="Add to Playlist" onPress={() => onAdd(song.id)} />
-              <MenuRow icon="play-forward-outline" label="Play Next" onPress={() => { player.playNext(song); onClose(); }} />
-              <MenuRow icon="list-outline" label="Add to Queue" onPress={() => { player.enqueue(song); onClose(); }} />
-              <MenuRow
-                icon="share-outline"
-                label="Share"
-                onPress={() => {
-                  onClose();
-                  Share.share({ message: `Listening to ${song.title} by ${song.artist} on Anomono` }).catch(() => {});
-                }}
-              />
-              {album ? (
-                <MenuRow icon="albums-outline" label="Go to Album" detail={album.name} onPress={() => go(() => nav.navigate('Playlist', { id: album.id }))} />
-              ) : null}
-            </>
-          ) : null}
+          <MenuRow icon="settings-outline" label="Settings" onPress={onSettings} />
+          <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 4 }} />
+          <MenuRow icon="color-palette-outline" label="Themes" detail={theme.name} onPress={onThemes} />
+          <MenuRow icon="speedometer-outline" label="Playback" detail={`${player.rate}x`} onPress={onRate} />
         </Glass>
       </Animated.View>
     </View>
@@ -241,7 +187,7 @@ function MenuRow({ icon, label, detail, onPress }: { icon: IconName; label: stri
         tap();
         onPress();
       }}
-      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11 }}
+      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, minHeight: 48 }}
     >
       <Ionicons name={icon} size={18} color={theme.text} />
       <Text style={{ flex: 1, color: theme.text, fontFamily: font.medium, fontSize: 15 }}>{label}</Text>
@@ -471,7 +417,7 @@ function SettingsSheet({ visible, onClose }: { visible: boolean; onClose: () => 
         <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 14 }} />
         <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15 }}>Storage</Text>
         <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 4 }}>
-          {player.downloads.length} downloaded · {player.importedCount} imported from Files
+          {player.importedCount} songs imported from your device
         </Text>
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
           <Pill icon="folder-open-outline" label="Import music" onPress={() => { onClose(); player.flash('Open Sync → Import from Files'); }} />

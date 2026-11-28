@@ -311,10 +311,43 @@ Every file and line was reviewed. The following were real defects:
     that exits selection, and a ⋯ sheet with favourite, playlist, download,
     queue and delete (with confirmation).
 
+57. **The seek bar restarted the song instead of scrubbing.** Imported tracks
+    are queued with a placeholder `duration: 1` until AVFoundation reports the
+    real length. `NowPlayingScreen` computed `ratio = pos / song.duration`,
+    `AudioEngine.seekTo` clamped to `trackDuration` (that same 1), and
+    `player.seekTo` clamped to the queue entry's `duration`. So every drag
+    resolved to `Math.min(1, x)` — about zero seconds — and the track restarted
+    while the thumb stayed pinned at the left. Three fixes: the engine now
+    reports a late-arriving native duration to the UI (one extra tick), the UI
+    prefers that measured length, and the clamp moved into `lib/seek.ts` where
+    it is unit-tested (`scripts/test-seek.mjs`). The slider also no longer jumps
+    when a finger merely lands on it, holds the responder through a drag, and
+    has a 44pt touch height.
+58. **Song rows rendered the album prominently and the title small.** `SongRow`
+    now leads with the title and puts `artist · album` underneath; the previous
+    order made every list read backwards. Trailing controls were also overlapping
+    long titles: the meta column is now a fixed 44pt slot plus the duration, with
+    `minWidth: 0` on the text so a long title truncates instead of pushing.
+59. **The ⋯ menu was on every screen and mixed unrelated actions.** It was
+    hardcoded into `StackHeader`, duplicated inside Now Playing, and changed its
+    contents based on whatever happened to be playing. Now: the app-wide menu is
+    navigation only (Import local music, Settings, Themes, Playback), the player
+    has its own per-song ⋯ (favourite, repeat, lyrics, speed, EQ, sleep timer,
+    queue, playlist, share), and `StackHeader` renders a menu only when a screen
+    asks for one.
+60. **The Online Music tab was wrong for a local player.** Replaced with Library:
+    All Songs, Albums, Artists, Playlists, Favourites and Folders, each a real
+    destination. The demo catalogue and its playlists are deleted outright, and
+    "Sort by" moved out of the menu onto the Tracks screen as a labelled
+    dropdown.
+
 ## Features added
 
 - **Real playback engine** (play/pause/seek/±15 s/speed/volume) with
   background audio, lock-screen metadata and interruption handling.
+- **Library tab**: All Songs, Albums, Artists, Playlists, Favourites and Folders.
+- **Visible "Sort by"** on the Tracks screen (recent / title / artist / album).
+- **Per-song ⋯ menu** on the player with everything about that track.
 - **Device folder sync.** Grant a folder through the iOS picker; Anomono walks it
   recursively (subfolders included), imports every audio file, and re-scans on
   launch. Individual files can still be hand-picked.

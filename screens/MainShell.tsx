@@ -12,7 +12,7 @@ import { tap } from '../lib/haptics';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
 import type { RootStackParamList, ScrollToTopRef } from '../lib/types';
-import { OnlineScreen } from './OnlineScreen';
+import { LibraryScreen } from './LibraryScreen';
 import { PlaylistsScreen } from './PlaylistsScreen';
 import { TracksScreen } from './TracksScreen';
 
@@ -29,13 +29,13 @@ export function MainShell() {
    */
   const scrollTop = useRef<() => void>(null) as ScrollToTopRef;
   const folders = player.folders.length;
-  const titles = ['Tracks', 'Playlist', 'Online Music'];
+  const titles = ['Tracks', 'Library', 'Playlist'];
   const subs = [
     player.syncing
       ? `Scanning ${player.scanLabel || 'folders'}…`
       : `${player.library.length} song${player.library.length === 1 ? '' : 's'} · ${folders} folder${folders === 1 ? '' : 's'}`,
+    'Albums, artists and folders',
     `${player.playlists.length} collections`,
-    'Charts, radio, and new releases',
   ];
 
   return (
@@ -51,6 +51,12 @@ export function MainShell() {
             <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 2 }}>{subs[tab]}</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 18 }}>
+            {/*
+              One search affordance and one app menu, in the same place on every
+              tab. Previously the menu also appeared on every pushed screen and
+              duplicated itself inside Now Playing; those now have their own
+              contextual actions.
+            */}
             <GlassIcon name="search" label="Search" onPress={() => nav.navigate('Search')} />
             <GlassIcon name="ellipsis-horizontal" label="Menu" onPress={chrome.openMenu} />
           </View>
@@ -59,8 +65,8 @@ export function MainShell() {
       <View style={{ flex: 1 }}>
         <View style={{ flex: 1 }}>
           {tab === 0 ? <TracksScreen scrollTop={scrollTop} /> : null}
-          {tab === 1 ? <PlaylistsScreen scrollTop={scrollTop} /> : null}
-          {tab === 2 ? <OnlineScreen scrollTop={scrollTop} /> : null}
+          {tab === 1 ? <LibraryScreen scrollTop={scrollTop} /> : null}
+          {tab === 2 ? <PlaylistsScreen scrollTop={scrollTop} /> : null}
         </View>
       </View>
       <MiniPlayer />

@@ -33,7 +33,8 @@ export function TrackActionsSheet({
     .map((id) => player.allSongs.find((s) => s.id === id))
     .filter((s): s is Song => !!s);
   const count = songs.length;
-  const playable = songs.filter((s) => s.origin === 'online' || !!s.fileUri || player.downloads.includes(s.id));
+  // Everything in the local library is, by definition, already on the device.
+  const playable = songs.filter((s) => !!s.fileUri || s.origin === 'online');
   const allFav = count > 0 && songs.every((s) => player.isFav(s.id));
 
   const close = () => {
@@ -118,14 +119,6 @@ export function TrackActionsSheet({
                 label="Add to Playlist"
                 detail={`${player.playlists.filter((p) => p.kind === 'user').length}`}
                 onPress={() => setSheet('playlists')}
-              />
-              <ActionRow
-                icon="download-outline"
-                label="Download for offline"
-                onPress={() => {
-                  songs.forEach((s) => player.download(s));
-                  close();
-                }}
               />
               <ActionRow
                 icon="trash-outline"

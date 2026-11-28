@@ -291,6 +291,9 @@ export const THEME_META: { id: ThemeId; name: string; hint: string }[] = [
   { id: 'forest', name: 'Forest', hint: 'Deep green' },
 ];
 
+/** Ordered theme ids for pickers (kept beside THEME_META so they cannot drift). */
+export const THEMES_LIST: ThemeId[] = THEME_META.map((m) => m.id);
+
 const KEY = 'arco.theme.v1';
 
 interface Ctx {

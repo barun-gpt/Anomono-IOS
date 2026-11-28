@@ -41,6 +41,12 @@ jobs:
       - name: Imported-track playback regression test
         run: node scripts/e2e-imported.mjs
 
+      - name: Seek clamping unit test
+        run: node scripts/test-seek.mjs
+
+      - name: Seek, sort and library test
+        run: node scripts/seek-sort-library.mjs
+
       - name: Generate native iOS project (no signing needed)
         run: npx expo prebuild --platform ios --no-install
 
