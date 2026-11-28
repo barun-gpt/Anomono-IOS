@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
+import { Directory, File } from 'expo-file-system';
 import React, {
   createContext,
   useCallback,
@@ -11,10 +12,11 @@ import React, {
 } from 'react';
 import { AudioEngine, type EngineSnapshot } from './audioEngine';
 import { loopIndexFor } from './audio';
-import { BUILT_IN, FOLDERS, LOCAL_SONGS, ONLINE_SONGS, getSong } from './catalog';
+import { BUILT_IN, ONLINE_SONGS, getSong } from './catalog';
 import { presetById } from './eq';
 import { setHapticsEnabled, success } from './haptics';
 import { cancelDownload, downloadSong, removeLocalFile } from './downloads';
+import { parseTrackName, persistScannedFile, scanDirectory } from './deviceScan';
 import type {
   Activity,
   DownloadEntry,
@@ -32,12 +34,20 @@ const KEY = 'arco.player.v2';
 
 export const defaultSettings: Settings = {
   autoSync: true,
+  keepAccess: true,
   playInBackground: true,
   autoNextPlaylist: true,
   crossfade: false,
   sort: 'added',
   haptics: true,
 };
+
+/** A directory the user granted access to through the iOS folder picker. */
+export interface DeviceFolder {
+  id: string;
+  name: string;
+  uri: string;
+}
 
 export interface ImportedTrack {
   id: string;
@@ -48,6 +58,12 @@ export interface ImportedTrack {
   uri: string;
   bytes: number;
   at: number;
+  /**
+   * Identity of the underlying file, used to keep re-scans idempotent. The
+   * sandbox uri changes on every scan (each scan copies into a fresh file), so
+   * de-duplication must key on the original path + size, not the local uri.
+   */
+  fingerprint?: string;
 }
 
 function shuffleArr<T>(list: T[]): T[] {
@@ -94,7 +110,8 @@ interface Persist {
   downloadMeta: DownloadEntry[];
   imported: ImportedTrack[];
   userPlaylists: Playlist[];
-  syncedIds: string[];
+  folders: DeviceFolder[];
+  folderScan: Record<string, FolderScan>;
   settings: Settings;
   playCounts: Record<string, number>;
   recents: string[];
@@ -136,6 +153,18 @@ function importedToSong(t: ImportedTrack): Song {
     folder: 'imported',
     fileUri: t.uri,
   };
+}
+
+/**
+ * Resolve an id to a Song across both the online catalog and imported tracks.
+ * `getSong` only knows the static catalog, which is why favourited/recent/
+ * downloaded *imported* songs used to vanish from the smart playlists — the
+ * id resolved to undefined and was filtered out.
+ */
+function resolveAnyId(id: string, imported: ImportedTrack[]): Song | undefined {
+  const track = imported.find((t) => t.id === id);
+  if (track) return importedToSong(track);
+  return getSong(id);
 }
 
 export interface PlayerApi {
@@ -206,6 +235,17 @@ export interface PlayerApi {
   deletePlaylist: (id: string) => void;
   toggleSavedPlaylist: (id: string) => void;
   startSync: (mode?: 'full' | 'refresh') => Promise<void>;
+  /** Directories the user granted access to, remembered across launches. */
+  folders: DeviceFolder[];
+  /** Ask iOS for a folder to scan. Returns the grant, or null if cancelled. */
+  addFolder: () => Promise<DeviceFolder | null>;
+  /** Pick a folder and scan it immediately. */
+  addFolderAndScan: () => Promise<void>;
+  removeFolder: (id: string) => void;
+  /** Bulk actions used by the selection bar. */
+  addManyToPlaylist: (playlistId: string, ids: string[]) => void;
+  favouriteMany: (ids: string[], on: boolean) => void;
+  deleteSongs: (ids: string[]) => void;
   setSleep: (mode: '15' | '30' | '45' | '60' | 'track' | 'playlist' | null) => void;
   previewHandoff: () => void;
   peekNext: () => { songs: Song[]; source: QueueSource } | null;
@@ -233,7 +273,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [inProgress, setInProgress] = useState<Record<string, number>>({});
   const [importedTracks, setImportedTracks] = useState<ImportedTrack[]>([]);
   const [userPlaylists, setUserPlaylists] = useState<Playlist[]>([]);
-  const [syncedIds, setSyncedIds] = useState<string[]>([]);
+  const [folders, setFolders] = useState<DeviceFolder[]>([]);
   const [settings, setSettings] = useState<Settings>(defaultSettings);
   const [playCounts, setPlayCounts] = useState<Record<string, number>>({});
   const [recents, setRecents] = useState<string[]>([]);
@@ -288,7 +328,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const downloadsRef = useRef<string[]>([]);
   const downloadMetaRef = useRef<Record<string, DownloadEntry>>({});
   const importedRef = useRef<ImportedTrack[]>([]);
-  const syncedRef = useRef<string[]>([]);
+  const foldersRef = useRef<DeviceFolder[]>([]);
   const playlistsRef = useRef<Playlist[]>(BUILT_IN);
   const sleepRef = useRef<SleepMode>(null);
   const inProgressRef = useRef<Record<string, number>>({});
@@ -309,10 +349,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const playlists = useMemo(() => [...BUILT_IN, ...userPlaylists], [userPlaylists]);
   const importedSongs = useMemo<Song[]>(() => importedTracks.map(importedToSong), [importedTracks]);
-  const library = useMemo(
-    () => [...LOCAL_SONGS.filter((s) => syncedIds.includes(s.id)), ...importedSongs],
-    [importedSongs, syncedIds],
-  );
+  /**
+   * The local library is *only* what the user actually has on the device.
+   * It used to be the bundled demo catalog filtered by `syncedIds`, which is
+   * why demo songs appeared in Tracks next to real imported files.
+   */
+  const library = useMemo(() => importedSongs, [importedSongs]);
   const allSongs = useMemo(() => [...library, ...ONLINE_SONGS], [library]);
 
   playlistsRef.current = playlists;
@@ -323,7 +365,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   downloadsRef.current = downloads;
   downloadMetaRef.current = downloadMeta;
   importedRef.current = importedTracks;
-  syncedRef.current = syncedIds;
+  foldersRef.current = folders;
   userRef.current = userPlaylists;
   savedRef.current = savedPlaylists;
   volumeRef.current = volume;
@@ -362,28 +404,37 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setPlayCounts((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 }));
   }, []);
 
-  /** Resolve a song to something the audio engine can play (a file uri or loop index). */
+  /**
+   * Resolve a song to something the audio engine can play.
+   *
+   * Imported tracks resolve to their own file uri. They must never fall back to
+   * a demo loop: that fallback is what made an imported song play bundled demo
+   * audio under its own title.
+   */
   const sourceForSong = useCallback((song?: Song | null) => {
     if (!song) return null;
     const local = downloadMetaRef.current[song.id];
     if (local?.status === 'downloaded' && local.uri) return local.uri;
     if (song.fileUri) return song.fileUri;
-    return String(loopIndexFor(song));
+    if (song.id.startsWith('imp-')) return null;
+    return `asset:${loopIndexFor(song)}`;
   }, []);
 
   const resolveFromRefs = useCallback(
     (p: Playlist): Song[] => {
-      const synced = new Set(syncedRef.current);
       if (p.kind === 'smart') {
-        if (p.id === 'smart-fav') return favRef.current.map(getSong).filter(isSong);
-        if (p.id === 'smart-recent') return recentsRef.current.map(getSong).filter(isSong);
+        if (p.id === 'smart-fav')
+          return favRef.current.map((id) => resolveAnyId(id, importedRef.current)).filter(isSong);
+        if (p.id === 'smart-recent')
+          return recentsRef.current.map((id) => resolveAnyId(id, importedRef.current)).filter(isSong);
         if (p.id === 'smart-played') {
           return Object.entries(countsRef.current)
             .sort((a, b) => b[1] - a[1])
-            .map(([id]) => getSong(id))
+            .map(([id]) => resolveAnyId(id, importedRef.current))
             .filter(isSong);
         }
-        if (p.id === 'smart-downloads') return downloadsRef.current.map(getSong).filter(isSong);
+        if (p.id === 'smart-downloads')
+          return downloadsRef.current.map((id) => resolveAnyId(id, importedRef.current)).filter(isSong);
         return [];
       }
       return p.songIds
@@ -391,7 +442,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           const imported = importedRef.current.find((t) => t.id === id);
           return imported ? importedToSong(imported) : getSong(id);
         })
-        .filter((s): s is Song => !!s && (s.origin === 'online' || !!s.fileUri || synced.has(s.id)));
+        .filter((s): s is Song => !!s);
     },
     [],
   );
@@ -428,7 +479,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIsPlaying(autoplay);
       setSource(src);
       setShuffle(false);
-      setPlayerSource(0);
+      // This used to be `setPlayerSource(0)`, so tapping any row of a list
+      // loaded and played the *first* song of that list — the player header
+      // showed the tapped song while a different track was audible.
+      setPlayerSource(i);
       notify();
       if (autoplay) {
         remember(songs[i].id);
@@ -584,7 +638,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     (i: number, autoplay = playingRef.current) => {
       const song = queueRef.current[i];
       const src = sourceForSong(song);
-      if (!src) return;
+      if (!src) {
+        if (song) {
+          flash(`Cannot play ${song.title} — the file is missing`);
+          playingRef.current = false;
+          setIsPlaying(false);
+        }
+        return;
+      }
       const engine = ensureEngine();
       engine.setVolume(volumeRef.current);
       engine.setRate(rateRef.current);
@@ -638,7 +699,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       downloadMeta: Object.values(downloadMetaRef.current).filter((d) => d.status === 'downloaded'),
       imported: importedRef.current,
       userPlaylists: userRef.current,
-      syncedIds: syncedRef.current,
+      folders: foldersRef.current,
+      folderScan: folderScanRef.current,
       settings: settingsRef.current,
       playCounts: countsRef.current,
       recents: recentsRef.current,
@@ -677,7 +739,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setFavourites(strArray(data.favourites));
           setDownloads(strArray(data.downloads));
           setUserPlaylists(sanitizePlaylists(data.userPlaylists));
-          setSyncedIds(strArray(data.syncedIds));
           if (data.settings && typeof data.settings === 'object') {
             setSettings({ ...defaultSettings, ...data.settings });
           }
@@ -707,10 +768,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (data.repeat === 'off' || data.repeat === 'all' || data.repeat === 'one') setRepeat(data.repeat);
           setShuffle(!!data.shuffle);
           if (typeof data.lastScan === 'number') setLastScan(data.lastScan);
-          const pool = [...LOCAL_SONGS, ...ONLINE_SONGS, ...imported.map(importedToSong)];
-          // Imported tracks are not in the static catalog, so resolving only
-          // against LOCAL_SONGS/ONLINE_SONGS silently dropped them from the
-          // restored queue (and the queue could end up empty).
+          const pool = [...ONLINE_SONGS, ...imported.map(importedToSong)];
+          // Imported tracks are not in the static online catalog, so resolving
+          // only against ONLINE_SONGS silently dropped them from the restored
+          // queue (and the queue could end up empty).
           const resolved = (strArray(data.queueIds) ?? [])
             .map((id) => pool.find((s) => s.id === id))
             .filter(isSong);
@@ -726,13 +787,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             setSource(data.source ?? null);
             setIsPlaying(false);
           }
-          if (Array.isArray(data.syncedIds)) {
-            const scan: Record<string, FolderScan> = {};
-            for (const folder of FOLDERS) {
-              const found = LOCAL_SONGS.filter((s) => s.folder === folder.id && data.syncedIds?.includes(s.id)).length;
-              if (found) scan[folder.id] = { status: 'done', found };
-            }
-            setFolderScan(scan);
+          if (Array.isArray(data.folders)) {
+            const cleaned = data.folders.filter(
+              (f): f is DeviceFolder => !!f && typeof f.uri === 'string' && typeof f.name === 'string',
+            );
+            foldersRef.current = cleaned;
+            setFolders(cleaned);
+          }
+          if (data.folderScan && typeof data.folderScan === 'object') {
+            setFolderScan(data.folderScan as Record<string, FolderScan>);
           }
         }
       } catch {
@@ -807,7 +870,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     downloadMeta,
     importedTracks,
     userPlaylists,
-    syncedIds,
+    folders,
     settings,
     playCounts,
     recents,
@@ -827,35 +890,71 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     persist,
   ]);
 
+  /**
+   * Scan every granted folder, recursively, and import any audio that is not
+   * already in the library. This replaced a fake scan that walked a hardcoded
+   * "Music / Chrome / WhatsApp" list and added *demo* catalog songs to the
+   * library, which is how demo audio ended up next to real files.
+   */
   const startSync = useCallback(
     async (mode: 'full' | 'refresh' = 'full') => {
       if (syncingRef.current) return;
       syncingRef.current = true;
       setSyncing(true);
-      const foundBefore = syncedRef.current.length;
-      const synced = new Set(syncedRef.current);
+      const targets = foldersRef.current;
+      if (!targets.length) {
+        setSyncing(false);
+        syncingRef.current = false;
+        flash('Add a folder first — tap Add folder');
+        return;
+      }
       let added = 0;
-      for (const folder of FOLDERS) {
+      let scanned = 0;
+      for (const folder of targets) {
         setScanLabel(folder.name);
-        setFolderScan((prev) => ({
-          ...prev,
-          [folder.id]: { status: 'scanning', found: prev[folder.id]?.found ?? 0 },
-        }));
-        // Small deliberate beat so the folder-by-folder progress reads clearly;
-        // the "library" here is the bundled demo catalog, not a device scan.
-        await new Promise((r) => setTimeout(r, mode === 'full' ? 220 : 120));
-        const adding = LOCAL_SONGS.filter((s) => {
-          if (s.folder !== folder.id || synced.has(s.id)) return false;
-          if (mode === 'full') return s.wave !== 2;
-          return s.wave === 2;
-        });
-        adding.forEach((s) => synced.add(s.id));
-        added += adding.length;
-        const nextIds = [...synced];
-        syncedRef.current = nextIds;
-        setSyncedIds(nextIds);
-        const found = LOCAL_SONGS.filter((s) => s.folder === folder.id && synced.has(s.id)).length;
-        setFolderScan((prev) => ({ ...prev, [folder.id]: { status: 'done', found } }));
+        setFolderScan((prev) => ({ ...prev, [folder.id]: { status: 'scanning', found: 0 } }));
+        try {
+          const deviceDir = new Directory(folder.uri);
+          // collect = false on "refresh": same full walk, but existing
+          // fingerprints are skipped before copying, which is what makes a
+          // manual re-sync cheap.
+          const found = scanDirectory(deviceDir);
+          const known = new Set(
+            importedRef.current.map((t) => t.fingerprint).filter((f): f is string => !!f),
+          );
+          let folderCount = 0;
+          for (const file of found) {
+            if (known.has(file.fingerprint)) continue;
+            known.add(file.fingerprint);
+            try {
+              const saved = await persistScannedFile(new File(file.uri), file.fingerprint);
+              const meta = parseTrackName(file.name);
+              const entry: ImportedTrack = {
+                id: `imp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                title: meta.title || file.name,
+                artist: meta.artist,
+                album: folder.name,
+                duration: 0,
+                uri: saved.uri,
+                bytes: saved.bytes,
+                at: Date.now(),
+                fingerprint: file.fingerprint,
+              };
+              importedRef.current = [entry, ...importedRef.current];
+              added += 1;
+              folderCount += 1;
+            } catch {
+              // Unreadable file (iCloud not downloaded, revoked access) — skip
+              // it rather than aborting the scan of the remaining files.
+            }
+          }
+          scanned += found.length;
+          setImportedTracks(importedRef.current);
+          setFolderScan((prev) => ({ ...prev, [folder.id]: { status: 'done', found: folderCount } }));
+        } catch {
+          setFolderScan((prev) => ({ ...prev, [folder.id]: { status: 'done', found: 0 } }));
+          flash(`Could not read ${folder.name}`);
+        }
       }
       const stamp = Date.now();
       setLastScan(stamp);
@@ -864,29 +963,113 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setSyncing(false);
       syncingRef.current = false;
       if (added > 0) {
-        flash(`Added ${added} demo song${added === 1 ? '' : 's'} to the library`);
-        mark(`Synced ${added} songs across ${FOLDERS.length} folders`);
-      } else if (foundBefore > 0) {
-        flash('Demo library is up to date');
+        success();
+        flash(`Added ${added} song${added === 1 ? '' : 's'} from your folders`);
+        mark(`Synced ${added} songs · ${scanned} files scanned`);
+      } else if (scanned > 0) {
+        flash(`Up to date — ${scanned} files, nothing new`);
+        mark(`Library already up to date (${scanned} files scanned)`);
+      } else {
+        flash('No audio files found in that folder');
       }
-      if (!queueRef.current.length) {
-        const neon = playlistsRef.current.find((p) => p.id === 'neon-hour');
-        if (neon) {
-          const songs = resolveFromRefs(neon);
-          if (songs.length) loadQueue(songs, { id: neon.id, name: neon.name, kind: neon.kind }, false, 0);
-        }
+      if (!queueRef.current.length && importedRef.current.length) {
+        const entries = [...importedRef.current].sort((a, b) => b.at - a.at);
+        const songs = entries.map(importedToSong);
+        loadQueue(songs, { id: 'tracks', name: 'Tracks', kind: 'tracks' }, false, 0);
       }
     },
-    [flash, loadQueue, mark, resolveFromRefs],
+    [flash, loadQueue, mark],
+  );
+
+  /** Ask iOS for a folder and remember the grant. */
+  const addFolder = useCallback(async () => {
+    try {
+      const picked = await Directory.pickDirectoryAsync();
+      if (!picked) return null;
+      const uri = picked.uri;
+      if (foldersRef.current.some((f) => f.uri === uri)) {
+        flash('Folder already added');
+        return null;
+      }
+      const folder: DeviceFolder = {
+        id: `f-${Date.now().toString(36)}`,
+        name: picked.name || 'Folder',
+        uri,
+      };
+      foldersRef.current = [...foldersRef.current, folder];
+      setFolders(foldersRef.current);
+      return folder;
+    } catch (error) {
+      // Cancelling the picker rejects on some iOS versions.
+      const message = error instanceof Error ? error.message : '';
+      if (!/cancel/i.test(message)) flash('Could not add that folder');
+      return null;
+    }
+  }, [flash]);
+
+  /** Add a folder then immediately scan just it. */
+  const addFolderAndScan = useCallback(async () => {
+    const folder = await addFolder();
+    if (folder) await startSync('refresh');
+  }, [addFolder, startSync]);
+
+  const removeFolder = useCallback(
+    (id: string) => {
+      foldersRef.current = foldersRef.current.filter((f) => f.id !== id);
+      setFolders(foldersRef.current);
+      setFolderScan((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    },
+    [],
   );
 
   useEffect(() => {
     if (!hydrated) return;
-    // Never re-scan a library that survived a relaunch: reading the refs here (after
-    // the hydration state has been applied) avoids a duplicate scan on every boot.
-    if (settingsRef.current.autoSync && syncedRef.current.length === 0 && importedRef.current.length === 0) {
-      void startSync('full');
-    }
+    const t = setTimeout(() => {
+      void persist();
+    }, 400);
+    return () => clearTimeout(t);
+  }, [
+    hydrated,
+    favourites,
+    downloads,
+    downloadMeta,
+    importedTracks,
+    userPlaylists,
+    folders,
+    settings,
+    playCounts,
+    recents,
+    queue,
+    index,
+    shuffle,
+    repeat,
+    volume,
+    rate,
+    eqPreset,
+    eqGains,
+    output,
+    sleepUntil,
+    savedPlaylists,
+    source,
+    lastScan,
+    persist,
+  ]);
+
+  /**
+   * Auto-sync on launch. This reads the refs *after* hydration so it runs once
+   * with the restored folder grants. Previously it only fired when the library
+   * was empty — i.e. never for existing users — and it "scanned" the demo
+   * catalog. It now re-walks every granted folder so newly added files appear.
+   */
+  useEffect(() => {
+    if (!hydrated) return;
+    if (!settingsRef.current.autoSync) return;
+    if (!foldersRef.current.length) return;
+    void startSync('refresh');
   }, [hydrated, startSync]);
 
   const current = queue[index] ?? null;
@@ -1157,7 +1340,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const addImported = useCallback(
     (track: Omit<ImportedTrack, 'id' | 'at'> & { id?: string }) => {
       const id = track.id ?? `imp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      if (importedRef.current.some((t) => t.uri === track.uri)) {
+      // De-duplicate on the source fingerprint when we have one: the sandbox uri
+      // is regenerated per import, so comparing uris let the same file in twice.
+      const dup = importedRef.current.some((t) =>
+        track.fingerprint ? t.fingerprint === track.fingerprint : t.uri === track.uri,
+      );
+      if (dup) {
         flash('Already in your library');
         return null;
       }
@@ -1170,6 +1358,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         uri: track.uri,
         bytes: track.bytes,
         at: Date.now(),
+        fingerprint: track.fingerprint,
       };
       importedRef.current = [entry, ...importedRef.current];
       setImportedTracks(importedRef.current);
@@ -1211,6 +1400,83 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       flash('Removed from library');
     },
     [flash],
+  );
+
+  /** Bulk: add many songs to a playlist in one state update. */
+  const addManyToPlaylist = useCallback(
+    (playlistId: string, ids: string[]) => {
+      const pl = userRef.current.find((p) => p.id === playlistId);
+      if (!pl) {
+        flash('Create a playlist first');
+        return;
+      }
+      const fresh = ids.filter((id) => !pl.songIds.includes(id));
+      if (!fresh.length) {
+        flash('Already in that playlist');
+        return;
+      }
+      setUserPlaylists((prev) =>
+        prev.map((p) => (p.id === playlistId ? { ...p, songIds: [...p.songIds, ...fresh] } : p)),
+      );
+      flash(`Added ${fresh.length} song${fresh.length === 1 ? '' : 's'} to ${pl.name}`);
+    },
+    [flash],
+  );
+
+  /** Bulk favourite/unfavourite. */
+  const favouriteMany = useCallback(
+    (ids: string[], on: boolean) => {
+      if (!ids.length) return;
+      setFavourites((prev) => {
+        if (on) {
+          const next = [...prev];
+          for (const id of ids) if (!next.includes(id)) next.unshift(id);
+          return next;
+        }
+        return prev.filter((x) => !ids.includes(x));
+      });
+      flash(on ? `Added ${ids.length} to Favourites` : `Removed ${ids.length} from Favourites`);
+    },
+    [flash],
+  );
+
+  /**
+   * Bulk delete. Removes library entries, playlist membership and favourites,
+   * and only then reclaims the copied bytes — the old single-song path refused
+   * to delete whatever was currently playing, so a bulk delete has to stop
+   * playback first if the queue contains one of the targets.
+   */
+  const deleteSongs = useCallback(
+    (ids: string[]) => {
+      const set = new Set(ids);
+      const tracks = importedRef.current.filter((t) => set.has(t.id));
+      if (!tracks.length) {
+        flash('Those songs are not in your library');
+        return;
+      }
+      // Drop the queue entries rather than blocking the delete.
+      if (queueRef.current.some((s) => set.has(s.id))) {
+        const remaining = queueRef.current.filter((s) => !set.has(s.id));
+        queueRef.current = remaining;
+        setQueue(remaining);
+        const nextIndex = Math.min(indexRef.current, Math.max(0, remaining.length - 1));
+        indexRef.current = nextIndex;
+        setIndex(nextIndex);
+        if (!remaining.length) {
+          playingRef.current = false;
+          setIsPlaying(false);
+          engineRef.current?.pause();
+        }
+      }
+      importedRef.current = importedRef.current.filter((t) => !set.has(t.id));
+      setImportedTracks(importedRef.current);
+      setUserPlaylists((prev) => prev.map((p) => ({ ...p, songIds: p.songIds.filter((x) => !set.has(x)) })));
+      setFavourites((prev) => prev.filter((x) => !set.has(x)));
+      for (const t of tracks) void removeLocalFile(t.uri);
+      flash(`Deleted ${tracks.length} song${tracks.length === 1 ? '' : 's'}`);
+      mark(`Deleted ${tracks.length} song${tracks.length === 1 ? '' : 's'}`);
+    },
+    [flash, mark],
   );
 
   const createPlaylist = useCallback(
@@ -1424,43 +1690,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const resolve = useCallback(
     (playlist: Playlist) => {
       if (playlist.kind === 'smart') {
-        if (playlist.id === 'smart-fav') return favourites.map(getSong).filter(isSong);
-        if (playlist.id === 'smart-recent') return recents.map(getSong).filter(isSong);
+        if (playlist.id === 'smart-fav')
+          return favourites.map((id) => resolveAnyId(id, importedTracks)).filter(isSong);
+        if (playlist.id === 'smart-recent')
+          return recents.map((id) => resolveAnyId(id, importedTracks)).filter(isSong);
         if (playlist.id === 'smart-played') {
           return Object.entries(playCounts)
             .sort((a, b) => b[1] - a[1])
-            .map(([id]) => getSong(id))
+            .map(([id]) => resolveAnyId(id, importedTracks))
             .filter(isSong);
         }
-        if (playlist.id === 'smart-downloads') return downloads.map(getSong).filter(isSong);
+        if (playlist.id === 'smart-downloads')
+          return downloads.map((id) => resolveAnyId(id, importedTracks)).filter(isSong);
         return [];
       }
-      const synced = new Set(syncedIds);
       return playlist.songIds
-        .map((id) => {
-          const imported = importedTracks.find((t) => t.id === id);
-          if (imported) {
-            return {
-              id: imported.id,
-              title: imported.title,
-              artist: imported.artist,
-              album: imported.album,
-              albumId: 'imported',
-              duration: imported.duration,
-              artwork: '',
-              fallback: '#14121c',
-              genre: 'Local Files',
-              year: new Date(imported.at).getFullYear(),
-              origin: 'local' as const,
-              folder: 'imported',
-              fileUri: imported.uri,
-            } as Song;
-          }
-          return getSong(id);
-        })
-        .filter((s): s is Song => !!s && (s.origin === 'online' || !!s.fileUri || synced.has(s.id)));
+        .map((id) => resolveAnyId(id, importedTracks))
+        .filter((s): s is Song => !!s);
     },
-    [downloads, favourites, importedTracks, playCounts, recents, syncedIds],
+    [downloads, favourites, importedTracks, playCounts, recents],
   );
 
   const value: PlayerApi = {
@@ -1531,6 +1779,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     deletePlaylist,
     toggleSavedPlaylist,
     startSync,
+    folders,
+    addFolder,
+    addFolderAndScan,
+    removeFolder,
+    addManyToPlaylist,
+    favouriteMany,
+    deleteSongs,
     setSleep,
     previewHandoff,
     peekNext: computeNext,

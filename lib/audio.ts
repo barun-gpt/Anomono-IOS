@@ -1,10 +1,12 @@
 import type { Song } from './types';
 
 /**
- * Anomono ships six royalty-free, procedurally generated 15 second loops
- * (see `scripts/generate-audio.mjs`). Every demo song in the catalog is mapped
- * to one of them so that play / pause / seek / volume / lock-screen controls
- * operate on real audio instead of a simulated timer.
+ * Six royalty-free, procedurally generated 15 second loops
+ * (see `scripts/generate-audio.mjs`). These are the *demo* catalog's audio.
+ *
+ * Demo songs are now addressed as `asset:<n>`; the audio engine used to treat
+ * any unrecognised uri as `LOOPS[0]`, which made imported files play demo audio
+ * under their own name. Only `asset:` uris reach these modules now.
  */
 export const LOOPS = [
   require('../assets/audio/loop-1.wav'),
@@ -70,6 +72,10 @@ export function loopIndexFor(song: Song): number {
   return hash(song.id) % LOOPS.length;
 }
 
+/**
+ * Audio source for a catalog (non-imported) song. Imported tracks carry a
+ * `fileUri` and must never be routed through here.
+ */
 export function loopSourceFor(song: Song) {
-  return LOOPS[loopIndexFor(song)];
+  return `asset:${loopIndexFor(song)}`;
 }

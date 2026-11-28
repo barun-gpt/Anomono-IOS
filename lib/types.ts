@@ -73,7 +73,10 @@ export interface QueueSource {
 }
 
 export interface Settings {
+  /** Re-scan the folders you granted access to every time the app launches. */
   autoSync: boolean;
+  /** Remember granted folders across launches (security-scoped bookmarks). */
+  keepAccess: boolean;
   playInBackground: boolean;
   autoNextPlaylist: boolean;
   crossfade: boolean;
@@ -93,6 +96,8 @@ export interface Folder {
   name: string;
   path: string;
   icon: string;
+  /** `device` folders are real directories the user grants access to; `app` folders are app-owned. */
+  kind?: 'device' | 'app';
 }
 
 export interface FolderScan {

@@ -1,11 +1,11 @@
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, RefreshControl, Text, View, useWindowDimensions } from 'react-native';
-import { ArchCover } from '../components/ArchCover';
 import { SelectionBar } from '../components/SelectionBar';
+import { TrackActionsSheet } from '../components/TrackActionsSheet';
 import { Cover, EmptyState, OptionRow, Pill, Press, useDock } from '../components/ui';
-import { getSong } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
 import type { RootStackParamList, ScrollToTopRef, Song } from '../lib/types';
@@ -25,6 +25,7 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
   const player = usePlayer();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const [favOnly, setFavOnly] = useState(false);
+  const [actionsFor, setActionsFor] = useState<string[]>([]);
   const { width } = useWindowDimensions();
   const artW = Math.min(250, Math.min(width, 480) - 120);
 
@@ -36,10 +37,11 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
     return list;
   }, [favOnly, player.favourites, player.library, player.settings.sort]);
 
-  const hero = player.current ?? player.library[0] ?? getSong('s-badguy');
-  const neon = player.playlists.find((p) => p.id === 'neon-hour');
+  // No demo fallback: an empty library shows the empty state instead of a
+  // fabricated "featured" song that could not be played.
+  const hero = player.current ?? player.library[0] ?? null;
   const recentSongs = player.recents
-    .map((id) => player.allSongs.find((s) => s.id === id) ?? getSong(id))
+    .map((id) => player.allSongs.find((s) => s.id === id))
     .filter((s): s is Song => !!s)
     .slice(0, 8);
 
@@ -68,30 +70,29 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
               <Pill icon="play" label="Play All" onPress={() => playVisible(false)} />
               <Pill icon="shuffle" label="Shuffle" onPress={() => playVisible(true)} />
               <Pill icon={favOnly ? 'heart' : 'heart-outline'} label="Favourites" active={favOnly} onPress={() => setFavOnly((v) => !v)} />
+              {/* One press rescans every granted folder and imports anything new. */}
+              <Pill
+                icon={player.syncing ? 'hourglass-outline' : 'sync'}
+                label={player.syncing ? 'Syncing…' : 'Auto-sync'}
+                onPress={() => void (player.folders.length ? player.startSync('refresh') : player.addFolderAndScan())}
+              />
             </OptionRow>
           </View>
           {hero ? (
-            <Press
-              onPress={() => {
-                if (player.current) {
-                  nav.navigate('NowPlaying');
-                  return;
-                }
-                const songs = neon ? player.resolve(neon) : [];
-                if (!songs.length) {
-                  player.flash('Syncing Neon Hour from Music…');
-                  return;
-                }
-                player.playAll(songs, { id: 'neon-hour', name: 'Neon Hour', kind: 'album' });
-                nav.navigate('NowPlaying');
-              }}
-              label="Open player"
-            >
-              <View style={{ alignItems: 'center', marginBottom: 8 }}>
-                <ArchCover song={hero} width={artW} titleSize={18} />
-                <Text style={{ color: theme.textMute, fontFamily: font.medium, fontSize: 12, marginTop: 10 }}>
-                  {player.isPlaying ? 'Now spinning' : 'Featured · Neon Hour'}
-                </Text>
+            <Press onPress={() => nav.navigate('NowPlaying')} label="Open player">
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 10, paddingHorizontal: 4 }}>
+                <Cover uri={hero.artwork} fallback={hero.fallback} style={{ width: artW * 0.42, height: artW * 0.42, borderRadius: 16 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: theme.textMute, fontFamily: font.medium, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' }}>
+                    {player.isPlaying ? 'Now playing' : 'Up next'}
+                  </Text>
+                  <Text numberOfLines={1} style={{ color: theme.text, fontFamily: font.bold, fontSize: 20, marginTop: 4 }}>
+                    {hero.title}
+                  </Text>
+                  <Text numberOfLines={1} style={{ color: theme.textDim, fontFamily: font.regular, fontSize: 14, marginTop: 2 }}>
+                    {hero.artist}
+                  </Text>
+                </View>
               </View>
             </Press>
           ) : null}
@@ -129,15 +130,32 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
         <SongRow
           song={item}
           onPress={() => player.playSong(item, data, { id: favOnly ? 'smart-fav' : 'tracks', name: favOnly ? 'Favourites' : 'Tracks', kind: favOnly ? 'smart' : 'tracks' })}
+          // Long-press starts multi-select (handled inside SongRow), this adds a
+          // per-row entry point to the same action sheet.
+          trailing={
+            <Press onPress={() => setActionsFor([item.id])} label={`Actions for ${item.title}`} style={{ paddingHorizontal: 6 }}>
+              <Ionicons name="ellipsis-horizontal" size={18} color={theme.textMute} />
+            </Press>
+          }
         />
       )}
       ListEmptyComponent={
         <EmptyState
           icon={favOnly ? 'heart-outline' : 'sync'}
-          title={favOnly ? 'No favourites yet' : player.syncing ? 'Scanning your iPhone' : 'Nothing synced'}
-          body={favOnly ? 'Tap the heart on any song. Favourites stay on this phone.' : 'Nothing in the library yet. Tap Refresh demo library, or import audio from the Files app in Sync.'}
-          action={favOnly ? undefined : 'Sync local songs'}
-          onAction={favOnly ? undefined : () => nav.navigate('Sync')}
+          title={favOnly ? 'No favourites yet' : player.syncing ? 'Scanning your folders' : 'No music yet'}
+          body={
+            favOnly
+              ? 'Tap the heart on any song. Favourites stay on this phone.'
+              : 'Grant access to a folder and Anomono will import every audio file inside it, including subfolders. Auto-sync runs again on each launch.'
+          }
+          action={favOnly ? undefined : 'Choose a folder'}
+          onAction={favOnly ? undefined : () => void player.addFolderAndScan()}
+        />
+      }
+      ListFooterComponent={
+        <TrackActionsSheet
+          ids={actionsFor}
+          onClose={() => setActionsFor([])}
         />
       }
     />

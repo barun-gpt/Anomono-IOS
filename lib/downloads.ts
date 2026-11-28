@@ -86,11 +86,20 @@ export async function removeLocalFile(uri: string) {
 }
 
 /** Copy an imported document into the sandbox so it survives relaunches. */
+/**
+ * Counter appended to imported filenames.
+ *
+ * `Date.now()` alone was used here, which is identical for every file in a
+ * multi-select batch — so importing N files wrote them all to the same path and
+ * only the last survived. The suffix makes each copy unique within a batch.
+ */
+let importSeq = 0;
+
 export async function persistImport(sourceUri: string, name: string) {
   const dir = new Directory(Paths.document, 'imports');
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-  const safe = name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || `audio-${Date.now()}`;
-  const target = new File(dir, `${Date.now()}-${safe}`);
+  const safe = name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'audio';
+  const target = new File(dir, `${Date.now()}-${importSeq++}-${safe}`);
   if (target.exists) target.delete();
   await new File(sourceUri).copy(target);
   return { uri: target.uri, bytes: target.size ?? 0 };

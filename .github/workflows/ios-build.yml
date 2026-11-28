@@ -35,6 +35,7 @@ jobs:
           npx expo export --platform web --output-dir dist
           node scripts/smoke-test.mjs
           node scripts/e2e-web.mjs
+          node scripts/e2e-imported.mjs
 
   simulator:
     name: Unsigned simulator build
@@ -57,6 +58,21 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --legacy-peer-deps
+      - name: Stamp a unique build number
+        # iOS refuses to update an app whose CFBundleVersion is <= the installed
+        # one, and Sideloadly silently re-signs its CACHED copy when the App+Sig
+        # hashes match — i.e. you'd reinstall the old version and see no change.
+        # A unique build number defeats both. Written on the runner only, so the
+        # repo's app.json stays clean.
+        run: |
+          node -e "
+            const fs = require('fs');
+            const a = JSON.parse(fs.readFileSync('app.json'));
+            a.expo.ios = a.expo.ios || {};
+            a.expo.ios.buildNumber = process.env.GITHUB_RUN_NUMBER;
+            fs.writeFileSync('app.json', JSON.stringify(a, null, 2) + '\n');
+            console.log('CFBundleVersion ->', a.expo.ios.buildNumber);
+          "
       - name: Prebuild iOS project
         run: npx expo prebuild --platform ios --no-install
       - name: Install CocoaPods
@@ -138,6 +154,21 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --legacy-peer-deps
+      - name: Stamp a unique build number
+        # iOS refuses to update an app whose CFBundleVersion is <= the installed
+        # one, and Sideloadly silently re-signs its CACHED copy when the App+Sig
+        # hashes match — i.e. you'd reinstall the old version and see no change.
+        # A unique build number defeats both. Written on the runner only, so the
+        # repo's app.json stays clean.
+        run: |
+          node -e "
+            const fs = require('fs');
+            const a = JSON.parse(fs.readFileSync('app.json'));
+            a.expo.ios = a.expo.ios || {};
+            a.expo.ios.buildNumber = process.env.GITHUB_RUN_NUMBER;
+            fs.writeFileSync('app.json', JSON.stringify(a, null, 2) + '\n');
+            console.log('CFBundleVersion ->', a.expo.ios.buildNumber);
+          "
       - run: npx expo prebuild --platform ios --no-install
       - name: Install CocoaPods
         # `shell: bash` here replaces GitHub's default `bash -e`, which would
@@ -221,4 +252,6 @@ jobs:
           gh release delete ios-latest --yes --cleanup-tag 2>/dev/null || true
           gh release create ios-latest out/Anomono-unsigned.ipa \
             --title "Anomono — latest unsigned iOS build" \
-            --notes "Unsigned device build from commit ${{ github.sha }}, with the Release JS bundle inside. Sideload it with AltStore or Sideloadly, which re-sign it with your own Apple ID — iOS refuses to install it as-is." 
+            --notes "Unsigned device build from commit ${{ github.sha }}, with the Release JS bundle inside. Sideload it with AltStore or Sideloadly, which re-sign it with your own Apple ID — iOS refuses to install it as-is.
+
+          Build number: \`${{ github.run_number }}\` — this changes on every build, so iOS and Sideloadly both treat it as a new version." 

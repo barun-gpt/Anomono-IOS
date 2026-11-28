@@ -9,7 +9,7 @@ import { ArchCover } from '../components/ArchCover';
 import { StackHeader } from '../components/Header';
 import { SelectionBar } from '../components/SelectionBar';
 import { EmptyState, OptionRow, Pill, Press, SongRow } from '../components/ui';
-import { getSong, playlistArt } from '../lib/catalog';
+import { playlistArt } from '../lib/catalog';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
 import type { RootStackParamList } from '../lib/types';
@@ -30,7 +30,9 @@ export function PlaylistDetailScreen() {
   const shown = songs;
   const saved = pl ? player.savedPlaylists.includes(pl.id) : false;
   const totalSec = songs.reduce((sum, s) => sum + s.duration, 0);
-  const artSong = songs[0] ?? getSong('s-badguy');
+  // No demo fallback: a playlist full of imported (artwork-less) tracks now
+  // renders its own cover fallback instead of a bundled demo song's art.
+  const artSong = songs[0] ?? null;
   const artW = Math.min(220, Math.min(width, 480) - 140);
   const pool = useMemo(() => player.allSongs, [player.allSongs]);
 
@@ -54,7 +56,18 @@ export function PlaylistDetailScreen() {
         contentContainerStyle={{ paddingBottom: 40, paddingHorizontal: 12 }}
         ListHeaderComponent={
           <View style={{ alignItems: 'center', paddingBottom: 12 }}>
-            {artSong ? <ArchCover song={{ ...artSong, artwork: playlistArt(pl), title: pl.name, artist: pl.description }} width={artW} titleSize={16} /> : null}
+            <ArchCover
+              song={{
+                // Imported tracks have no artwork; the playlist art + fallback
+                // colour keep the hero renderable without a demo song.
+                ...(artSong ?? { artwork: '', fallback: theme.card, title: pl.name, artist: pl.description }),
+                artwork: playlistArt(pl),
+                title: pl.name,
+                artist: pl.description,
+              }}
+              width={artW}
+              titleSize={16}
+            />
             <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 12, textAlign: 'center', paddingHorizontal: 24 }}>
               {pl.description} · {songs.length} song{songs.length === 1 ? '' : 's'}
               {songs.length ? ` · ${Math.max(1, Math.round(totalSec / 60))} min` : ''}

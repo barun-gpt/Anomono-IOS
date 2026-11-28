@@ -8,7 +8,6 @@ import { MiniPlayer } from '../components/MiniPlayer';
 import { useChrome } from '../components/chrome';
 import { Image } from 'expo-image';
 import { GlassIcon } from '../components/ui';
-import { FOLDERS } from '../lib/catalog';
 import { tap } from '../lib/haptics';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
@@ -29,7 +28,7 @@ export function MainShell() {
    * iOS convention users expect, which previously did nothing at all.
    */
   const scrollTop = useRef<() => void>(null) as ScrollToTopRef;
-  const folders = FOLDERS.filter((f) => player.library.some((s) => s.folder === f.id)).length;
+  const folders = player.folders.length;
   const titles = ['Tracks', 'Playlist', 'Online Music'];
   const subs = [
     player.syncing
