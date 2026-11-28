@@ -38,9 +38,28 @@ jobs:
       - name: UI interaction test
         run: node scripts/e2e-web.mjs
 
+      - name: Generate native iOS project (no signing needed)
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Bundle the native project + JS bundle for local Xcode builds
+        run: |
+          mkdir -p artifacts
+          # The JS bundle ships pre-built so `expo start` is not required when the
+          # project is opened in Xcode (Release builds still bundle on the fly).
+          cp -R out/ios artifacts/js-bundle
+          tar -czf artifacts/anomono-ios-project.tar.gz ios
+          ls -lh artifacts
+
       - name: Upload iOS JS bundle
         uses: actions/upload-artifact@v5
         with:
           name: ios-js-bundle
           path: out/ios
+          retention-days: 14
+
+      - name: Upload native iOS project
+        uses: actions/upload-artifact@v5
+        with:
+          name: ios-native-project
+          path: artifacts/anomono-ios-project.tar.gz
           retention-days: 14

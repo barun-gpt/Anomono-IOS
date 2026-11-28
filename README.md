@@ -45,13 +45,27 @@ or by opening the install link on the iPhone.
 
 ### 2. GitHub Actions (no Expo account, no Apple account)
 
-`.github/workflows/ios-build.yml` builds on a macOS runner on every push and
-upload build artefacts:
+Two workflows ship with the repo:
+
+* **Checks** (`.github/workflows/checks.yml`) runs on every push/PR on Linux:
+  typecheck → iOS JS bundle → web bundle → boot test → UI interaction test →
+  native iOS project export. Its artifacts are
+  `ios-js-bundle` and `ios-native-project` (a pre-generated `ios/` Xcode
+  project — just run `pod install` and open `Anomono.xcworkspace`).
+* **iOS build** (`.github/workflows/ios-build.yml`) is a manual
+  (`workflow_dispatch`) macOS build that produces:
 
 | Artifact | What it is | How to install |
 | --- | --- | --- |
 | `Anomono-simulator.zip` | Unsigned Release build for the iOS Simulator | Unzip, drag `Anomono.app` onto a booted simulator (Xcode ▸ Open Developer Tool ▸ Simulator) |
 | `Anomono-unsigned-ipa` | Unsigned device `.ipa` (`Payload/Anomono.app`) | Sign & install with **AltStore**, **Sideloadly**, **TrollStore** (on supported iOS) or Xcode |
+
+Start it from the repository's **Actions ▸ iOS build ▸ Run workflow** page.
+
+> A signed `.ipa` cannot be produced without *someone's* Apple credentials —
+> Apple's code-signing chain requires it. The two credential-free artifacts
+> above are the maximum that can be built automatically, and both are ready to
+> sign-and-install with AltStore/Sideloadly.
 
 An unsigned `.ipa` cannot be installed by tapping it in Safari — iOS requires a
 signature. AltStore/Sideloadly re-sign it with your free Apple ID (7-day
