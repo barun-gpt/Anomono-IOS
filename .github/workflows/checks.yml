@@ -47,6 +47,24 @@ jobs:
       - name: Seek, sort and library test
         run: node scripts/seek-sort-library.mjs
 
+      - name: Track duration resolver test
+        run: node scripts/test-durations.mjs
+
+      - name: Colour helper test
+        run: node scripts/test-colour.mjs
+
+      - name: Track tag + filename parsing test
+        run: node scripts/test-tags.mjs
+
+      - name: Audio session lifecycle test
+        run: node scripts/test-audio-session.mjs
+
+      - name: Audio engine play-retry test
+        run: node scripts/test-engine-retry.mjs
+
+      - name: Second-pass UI test
+        run: node scripts/ui-pass2.mjs
+
       - name: Generate native iOS project (no signing needed)
         run: npx expo prebuild --platform ios --no-install
 

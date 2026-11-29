@@ -257,13 +257,28 @@ export function CollectionScreen() {
   const { kind, name } = (route.params as { kind: 'album' | 'artist'; name: string }) ?? { kind: 'artist', name: '' };
   const [actionsFor, setActionsFor] = useState<string[]>([]);
 
-  const songs = useMemo(
-    () =>
-      player.library.filter((s) =>
-        kind === 'album' ? (s.album || 'Unknown Album') === name : (s.artist || 'Unknown Artist') === name,
-      ),
-    [kind, name, player.library],
-  );
+  const songs = useMemo(() => {
+    const matching = player.library.filter((s) =>
+      kind === 'album' ? (s.album || 'Unknown Album') === name : (s.artist || 'Unknown Artist') === name,
+    );
+    /**
+     * Album order, not alphabetical order.
+     *
+     * An album's tracks are numbered; sorting them by title scrambles the record
+     * into whatever order the letters happen to fall in. When the files carry
+     * track numbers they are honoured, and files without one sort after the
+     * numbered ones by title so a partly-tagged album still reads sensibly.
+     */
+    if (kind === 'album') {
+      return [...matching].sort((a, b) => {
+        const ta = a.track ?? Number.MAX_SAFE_INTEGER;
+        const tb = b.track ?? Number.MAX_SAFE_INTEGER;
+        if (ta !== tb) return ta - tb;
+        return a.title.localeCompare(b.title);
+      });
+    }
+    return [...matching].sort((a, b) => a.album.localeCompare(b.album) || (a.track ?? 0) - (b.track ?? 0) || a.title.localeCompare(b.title));
+  }, [kind, name, player.library]);
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>

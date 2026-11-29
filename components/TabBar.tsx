@@ -1,9 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
-  Easing,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
@@ -95,31 +94,6 @@ export function GlassTabBar({ index, onChange }: { index: number; onChange: (i: 
           })}
         </View>
       </Glass>
-    </View>
-  );
-}
-
-export function GlassSheen({ trigger }: { trigger: number }) {
-  const { theme } = useTheme();
-  const { width } = useWindowDimensions();
-  const x = useSharedValue(-200);
-  useEffect(() => {
-    x.value = -width * 0.35;
-    x.value = withTiming(width * 1.15, { duration: 720, easing: Easing.out(Easing.cubic) });
-  }, [trigger, width, x]);
-  const style = useAnimatedStyle(() => ({
-    transform: [{ translateX: x.value }, { rotate: '16deg' }],
-  }));
-  return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden', zIndex: 18 }]}>
-      <Animated.View style={[{ position: 'absolute', top: -120, bottom: -120, width: 110 }, style]}>
-        <LinearGradient
-          colors={['transparent', theme.sheen, 'rgba(255,255,255,0.05)', 'transparent']}
-          start={{ x: 0, y: 0.5 }}
-          end={{ x: 1, y: 0.5 }}
-          style={{ flex: 1 }}
-        />
-      </Animated.View>
     </View>
   );
 }

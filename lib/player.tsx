@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { setAudioModeAsync, setIsAudioActiveAsync } from 'expo-audio';
 import { Directory, File } from 'expo-file-system';
+import { AppState } from 'react-native';
 import React, {
   createContext,
   useCallback,
@@ -15,9 +16,12 @@ import { loopIndexFor } from './audio';
 import { BUILT_IN, ONLINE_SONGS, getSong } from './catalog';
 import { presetById } from './eq';
 import { clampSeek } from './seek';
+import { createDurationResolver } from './durations';
+import { createAudioSession } from './audioSession';
 import { setHapticsEnabled, success } from './haptics';
 import { cancelDownload, downloadSong, removeLocalFile } from './downloads';
-import { parseTrackName, persistScannedFile, scanDirectory } from './deviceScan';
+import { persistScannedFile, scanDirectory } from './deviceScan';
+import { resolveIdentity } from './metadata';
 import type {
   Activity,
   DownloadEntry,
@@ -66,6 +70,16 @@ export interface ImportedTrack {
    * de-duplication must key on the original path + size, not the local uri.
    */
   fingerprint?: string;
+  /**
+   * The name the file had in the user's folder, before it was copied into the
+   * sandbox under a generated `scan-<hash>` name. Kept so the UI can show a real
+   * filename for tracks whose embedded tags are missing.
+   */
+  originalName?: string;
+  /** Release year from the file's tags, when it had them. */
+  year?: number;
+  /** Track number within its album, from tags. */
+  track?: number;
 }
 
 function shuffleArr<T>(list: T[]): T[] {
@@ -95,15 +109,41 @@ function sanitizePlaylists(value: unknown): Playlist[] {
   });
 }
 
+/**
+ * Rebuild each stored import field by field.
+ *
+ * The persisted blob is the one thing on disk this app does not control: it can
+ * be truncated by a mid-write kill, hand-edited, or written by an older build
+ * with a different shape. Passing those objects straight into state is how a row
+ * ends up rendering `undefined` as its title, or a number field arriving as a
+ * string and breaking duration maths. Every field is normalised here instead, and
+ * anything without an id and a uri is dropped outright.
+ */
 function sanitizeImported(value: unknown): ImportedTrack[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(
-    (t): t is ImportedTrack =>
-      !!t &&
-      typeof t === 'object' &&
-      typeof (t as ImportedTrack).id === 'string' &&
-      typeof (t as ImportedTrack).uri === 'string',
-  );
+  const out: ImportedTrack[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== 'object') continue;
+    const t = raw as Partial<ImportedTrack> & Record<string, unknown>;
+    if (typeof t.id !== 'string' || typeof t.uri !== 'string') continue;
+    const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+    const str = (v: unknown) => (typeof v === 'string' ? v : '');
+    out.push({
+      id: t.id,
+      uri: t.uri,
+      title: str(t.title).trim() || 'Untitled',
+      artist: str(t.artist).trim() || 'Unknown Artist',
+      album: str(t.album).trim() || 'Unknown Album',
+      duration: Math.max(0, num(t.duration, 0)),
+      bytes: Math.max(0, num(t.bytes, 0)),
+      at: num(t.at, Date.now()),
+      fingerprint: typeof t.fingerprint === 'string' ? t.fingerprint : undefined,
+      originalName: typeof t.originalName === 'string' ? t.originalName : undefined,
+      year: typeof t.year === 'number' && t.year > 0 ? t.year : undefined,
+      track: typeof t.track === 'number' && t.track > 0 ? t.track : undefined,
+    });
+  }
+  return out;
 }
 
 interface Persist {
@@ -150,7 +190,15 @@ function importedToSong(t: ImportedTrack): Song {
     artwork: '',
     fallback: '#14121c',
     genre: 'Local Files',
-    year: new Date(t.at).getFullYear(),
+    /**
+     * The song's year, not the import's.
+     *
+     * This used to be `new Date(t.at).getFullYear()` — the year the file was
+     * imported — so every track claimed to be from the current year, and the
+     * album/collection screens sorted and labelled by that fiction.
+     */
+    year: t.year ?? 0,
+    track: t.track,
     origin: 'local',
     folder: 'imported',
     fileUri: t.uri,
@@ -200,6 +248,10 @@ export interface PlayerApi {
   sleep: SleepMode;
   handoff: string | null;
   notice: string | null;
+  /** Clear the in-app toast. Used by the swipe-up dismissal. */
+  dismissNotice: () => void;
+  /** Pause/resume the toast's auto-hide while it is being touched. */
+  holdNotice: (held: boolean) => void;
   syncing: boolean;
   scanLabel: string;
   folderScan: Record<string, FolderScan>;
@@ -208,6 +260,8 @@ export interface PlayerApi {
   recents: string[];
   progress: number;
   duration: number;
+  /** Length to display for a song; 0 only while it is still being measured. */
+  durationFor: (song: Song) => number;
   audioError: string | null;
   flash: (msg: string) => void;
   updateSettings: (p: Partial<Settings>) => void;
@@ -219,7 +273,9 @@ export interface PlayerApi {
   seekTo: (sec: number) => void;
   skipBy: (sec: number) => void;
   toggleShuffle: () => void;
-  cycleRepeat: () => void;
+  /** Cycles shuffle → repeat-one → repeat-all → off. */
+  cyclePlayMode: () => void;
+
   setRepeatMode: (mode: RepeatMode) => void;
   toggleFavourite: (id: string) => void;
   isFav: (id: string) => boolean;
@@ -351,10 +407,114 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const lastScanRef = useRef<number | null>(null);
   const folderScanRef = useRef<Record<string, FolderScan>>({});
   const shutDown = useRef(false);
+  /**
+   * A position to seek to as soon as the restored track is loaded.
+   *
+   * Hydration happens before any audio source exists, so the seek cannot be
+   * issued there — `expo-audio` drops a `seekTo` on an unloaded player. The
+   * engine consumes this on its first successful load.
+   */
+  const restoreSecondsRef = useRef(0);
+  /**
+   * Audio-session lifecycle. Configured once, then activated before *every*
+   * play — a session deactivated by the system, an interruption or a route
+   * change otherwise leaves playback silently dead. See `lib/audioSession.ts`.
+   */
+  const sessionRef = useRef<ReturnType<typeof createAudioSession> | null>(null);
+  const getSession = useCallback(() => {
+    if (!sessionRef.current) {
+      sessionRef.current = createAudioSession({
+        applyMode: () =>
+          setAudioModeAsync({
+            playsInSilentMode: true,
+            shouldPlayInBackground: true,
+            interruptionMode: 'doNotMix',
+            allowsRecording: false,
+          }),
+        activate: () => setIsAudioActiveAsync(true),
+        deactivate: () => setIsAudioActiveAsync(false),
+        onError: (stage, error) => {
+          // Surfaced rather than swallowed: a silent failure here is exactly the
+          // "no sound at all" report.
+          if (error) {
+            const message = error instanceof Error ? error.message : String(error);
+            if (stage.startsWith('activate:final')) setAudioError(`Audio session: ${message}`);
+          }
+        },
+      });
+    }
+    return sessionRef.current;
+  }, []);
   const engineRef = useRef<AudioEngine | null>(null);
+  /** Flips true once the engine can measure files, so the duration effect re-runs. */
+  const [engineReady, setEngineReady] = useState(false);
+  /**
+   * Measured track length, keyed by uri.
+   *
+   * Imported tracks arrive with `duration: 0` because a folder walk copies files
+   * rather than decoding them, so every row read `0:00` until that song had been
+   * played once and the native player reported its length. This resolves lengths
+   * in the background and records them on the track so the UI — and the next
+   * launch — show the real time.
+   */
+  const [knownDurations, setKnownDurations] = useState<Record<string, number>>({});
+  const knownDurationsRef = useRef<Record<string, number>>({});
+
+  const durationResolver = useMemo(
+    () =>
+      createDurationResolver({
+        probe: (uri) => engineRef.current?.probeDuration(uri) ?? Promise.resolve(0),
+        onResolved: (uri, seconds) => {
+          // Persist on the track itself: `imported` is saved with the library, so
+          // this survives a relaunch instead of being re-probed every time.
+          let changed = false;
+          importedRef.current = importedRef.current.map((t) => {
+            if (t.uri !== uri || t.duration > 0) return t;
+            changed = true;
+            return { ...t, duration: seconds };
+          });
+          if (changed) setImportedTracks(importedRef.current);
+          setKnownDurations((prev) => ({ ...prev, [uri]: seconds }));
+        },
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    knownDurationsRef.current = knownDurations;
+  }, [knownDurations]);
+
+  /**
+   * Give every imported track a real length.
+   *
+   * Runs on mount and whenever the library changes (new import, folder sync).
+   * Only unknown files are probed, and the resolver de-duplicates concurrent
+   * requests, so a screenful of rows costs one measurement per file.
+   */
+  useEffect(() => {
+    for (const track of importedTracks) {
+      if (track.duration > 0) durationResolver.seed(track.uri, track.duration);
+    }
+    // Nothing can be measured until the engine exists; `engineReady` re-runs this
+    // effect at that point (and unresolved files are retried, not cached as 0).
+    if (!engineReady) return;
+    for (const track of importedTracks) {
+      if (track.duration > 0) continue;
+      void durationResolver.resolve(track.uri);
+    }
+  }, [durationResolver, engineReady, importedTracks]);
 
   const playlists = useMemo(() => [...BUILT_IN, ...userPlaylists], [userPlaylists]);
-  const importedSongs = useMemo<Song[]>(() => importedTracks.map(importedToSong), [importedTracks]);
+  const importedSongs = useMemo<Song[]>(
+    () =>
+      importedTracks.map((track) => {
+        // Prefer the measured length; `importedToSong` alone would fall back to
+        // the stored 0 and the row would render 0:00.
+        const measured = knownDurations[track.uri];
+        return measured && measured > 0 ? importedToSong({ ...track, duration: measured }) : importedToSong(track);
+      }),
+    [importedTracks, knownDurations],
+  );
   /**
    * The local library is *only* what the user actually has on the device.
    * It used to be the bundled demo catalog filtered by `syncedIds`, which is
@@ -426,6 +586,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return `asset:${loopIndexFor(song)}`;
   }, []);
 
+  /**
+   * Length to render for a song. Rows call this instead of reading
+   * `song.duration` so a not-yet-measured import shows a placeholder rather than
+   * a confident, wrong `0:00`.
+   */
+  const durationFor = useCallback(
+    (song: Song): number => (song.duration > 0 ? song.duration : knownDurationsRef.current[song.fileUri ?? ''] ?? 0),
+    [],
+  );
+
   const resolveFromRefs = useCallback(
     (p: Playlist): Song[] => {
       if (p.kind === 'smart') {
@@ -487,6 +657,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // loaded and played the *first* song of that list — the player header
       // showed the tapped song while a different track was audible.
       setPlayerSource(i);
+      if (autoplay) {
+        void getSession()
+          .prepareForPlayback()
+          .catch(() => undefined);
+      }
       notify();
       if (autoplay) {
         remember(songs[i].id);
@@ -494,7 +669,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flash, mark, notify, remember, sourceForSong],
+    [flash, getSession, mark, notify, remember, sourceForSong],
   );
 
   const goIndex = useCallback(
@@ -507,19 +682,35 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIndex(i);
       setIsPlaying(true);
       setPlayerSource(i);
+      void getSession()
+        .prepareForPlayback()
+        .catch(() => undefined);
       notify();
       remember(q[i].id);
       mark(`${verb} ${q[i].title}`);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mark, notify, remember, sourceForSong],
+    [getSession, mark, notify, remember, sourceForSong],
   );
 
   const stopAtEnd = useCallback(() => {
     playingRef.current = false;
     setIsPlaying(false);
-    const song = queueRef.current[indexRef.current];
-    positionRef.current = song?.duration ?? 0;
+    /**
+     * Park the playhead at the *real* end.
+     *
+     * `song.duration` is the stored/catalog length, and for an imported file it
+     * is a placeholder that only becomes accurate once the engine has measured
+     * the file. Using it here pinned the readout at whatever the guess was (1 s
+     * for a fresh import), so a finished track showed a bar near the start. The
+     * engine's measured length is the authority; the stored value is only a
+     * fallback for when nothing is loaded.
+     */
+    const engine = engineRef.current;
+    const measured = engine?.duration ?? 0;
+    const stored = queueRef.current[indexRef.current]?.duration ?? 0;
+    positionRef.current = measured > 0 ? measured : stored;
+    setProgress(positionRef.current);
     notify();
     mark('Playback reached the end');
   }, [mark, notify]);
@@ -657,25 +848,106 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const engine = ensureEngine();
       engine.setVolume(volumeRef.current);
       engine.setRate(rateRef.current);
+      /**
+       * Forget the previous track's length before loading the next one.
+       *
+       * `duration` is only ever set from the engine, and the engine reports the
+       * new file's length a tick or two after load. In between, the seek bar kept
+       * dividing by the *previous* track's length — so skipping from a 4-minute
+       * song to a 30-second one showed the second one as almost four minutes long,
+       * and the progress bar crawled. Zero means "not known yet", which the
+       * player screen already falls back from.
+       */
+      setDuration(0);
       engine.load(src, autoplay, song?.duration ?? 0);
+      /**
+       * Re-apply a restored position.
+       *
+       * `load()` resets the native player to 0, so a restored position has to be
+       * seeked *after* the source is attached. The native player reports its
+       * duration a moment later, so the seek is retried briefly rather than
+       * assumed to have worked on the first attempt.
+       */
+      const pending = restoreSecondsRef.current;
+      if (pending > 0.5) {
+        restoreSecondsRef.current = 0;
+        const applyAt = (attempt: number) => {
+          const loaded = engine.duration;
+          if (loaded <= 0 && attempt < 12) {
+            setTimeout(() => applyAt(attempt + 1), 120);
+            return;
+          }
+          const target = loaded > 0 ? Math.min(pending, Math.max(0, loaded - 1)) : pending;
+          engine.seekTo(target);
+          positionRef.current = target;
+          setProgress(target);
+          notify();
+          mark(`Resumed ${song?.title ?? 'track'}`);
+        };
+        setTimeout(() => applyAt(0), 60);
+      }
     },
-    [ensureEngine, sourceForSong],
+    [ensureEngine, setDuration, sourceForSong],
   );
 
+  /**
+   * The duration resolver needs the engine, but the engine is created lazily on
+   * first playback (it is a native object, and building one at import time slowed
+   * startup). Creating it here instead means lengths are measured as soon as the
+   * library loads rather than only after the first song is played.
+   */
   useEffect(() => {
-    void setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldPlayInBackground: true,
-      interruptionMode: 'doNotMix',
-      allowsRecording: false,
-    }).catch(() => {});
+    try {
+      ensureEngine();
+    } catch {
+      // No audio subsystem available (web without user gesture): rows keep the
+      // "--:--" placeholder rather than a wrong 0:00.
+    }
+    setEngineReady(!!engineRef.current);
+  }, [ensureEngine]);
+
+  useEffect(() => {
+    const session = getSession();
+    // Configure the session at launch so the very first tap is not racing an
+    // unapplied mode. Failure here is fine: every play re-attempts it.
+    void session.prepareForPlayback().catch(() => undefined);
+
+    /**
+     * Notice interruptions.
+     *
+     * When the system takes the audio route (call, Siri, another app, a Bluetooth
+     * change) the session goes inactive and the system *resumes* the player
+     * without re-activating it — the classic "it says it is playing but there is
+     * no sound". The engine already detects an external pause; recovering here
+     * re-applies the mode and re-activates so the next play has a live session.
+     */
+    const recover = (reason: string) => {
+      if (shutDown.current) return;
+      session.markInterrupted();
+      void session.recover(reason).catch(() => undefined);
+    };
+
+    /**
+     * expo-audio surfaces interruptions through the player's status listener,
+     * which the engine owns; AppState covers the app being backgrounded and
+     * returning, which is when a dead session is most visible.
+     */
+    const subscriptions: { remove?: () => void }[] = [];
+    subscriptions.push(
+      AppState.addEventListener('change', (next) => {
+        if (next === 'active') recover('foreground');
+      }),
+    );
+
     return () => {
       shutDown.current = true;
+      for (const sub of subscriptions) sub.remove?.();
       engineRef.current?.release();
       engineRef.current = null;
-      void setIsAudioActiveAsync(false).catch(() => {});
+      setEngineReady(false);
+      void session.shutdown();
     };
-  }, []);
+  }, [getSession]);
 
   /** Keep engine volume / rate / fade in sync with state. */
   useEffect(() => {
@@ -786,7 +1058,27 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             const i = Math.min(Math.max(0, data.index ?? 0), resolved.length - 1);
             queueRef.current = resolved;
             indexRef.current = i;
-            positionRef.current = 0; // never restore a stale position; start clean
+            /**
+             * Restore where the user left off.
+             *
+             * The position was already being persisted every few seconds, but this
+             * line used to hard-reset it to 0 "to avoid restoring a stale
+             * position" — so relaunching after a pause always started the song
+             * again from the top, which is the reported bug.
+             *
+             * The value is clamped against the track's known length: the saved
+             * position can exceed it if the file changed, and a position at or
+             * past the end would make the track look finished on load. The
+             * pending value is held in `restoreSecondsRef` and applied by the
+             * engine once the source is actually loaded (a seek before load is
+             * silently dropped by the native player).
+             */
+            const savedPos = typeof data.position === 'number' && Number.isFinite(data.position) ? Math.max(0, data.position) : 0;
+            const trackLength = resolved[i].duration || 0;
+            const restore = trackLength > 0 ? Math.min(savedPos, Math.max(0, trackLength - 1)) : savedPos;
+            positionRef.current = restore;
+            restoreSecondsRef.current = restore > 0.5 ? restore : 0;
+            setProgress(restore);
             playingRef.current = false;
             sourceRef.current = data.source ?? null;
             setQueue(resolved);
@@ -819,11 +1111,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  /**
+   * Auto-hide the toast, unless a finger is on it.
+   *
+   * The banner is swipeable, and a fixed timer meant a slow reach for it lost the
+   * message mid-gesture. `noticeHeld` is set by the toast while a touch is down.
+   */
+  const [noticeHeld, setNoticeHeld] = useState(false);
   useEffect(() => {
-    if (!notice) return;
-    const t = setTimeout(() => setNotice(null), 2400);
+    if (!notice || noticeHeld) return;
+    const t = setTimeout(() => setNotice(null), 2600);
     return () => clearTimeout(t);
-  }, [notice]);
+  }, [notice, noticeHeld]);
 
   useEffect(() => {
     if (!handoff) return;
@@ -842,6 +1141,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let lastSave = positionRef.current;
     let saveTick = 0;
+    /**
+     * Remember where the user was the moment the app leaves the foreground.
+     *
+     * The 5-second tick below is enough while the app stays open, but iOS can
+     * suspend (or the user can close) the app in between ticks. Without this the
+     * saved position could lag by up to 5 s — and if the user paused and closed
+     * straight away, the position they stopped at was never written at all,
+     * which is exactly what "it does not resume where I left off" looks like.
+     */
+    let lastState = AppState.currentState;
+    const sub = AppState.addEventListener('change', (next) => {
+      const leaving = lastState === 'active' && next !== 'active';
+      lastState = next;
+      if (leaving) void persist();
+    });
     const id = setInterval(() => {
       const now = Date.now();
       saveTick += 0.5;
@@ -861,7 +1175,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         }
       }
     }, 500);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      sub.remove();
+    };
   }, [persist, stopForSleep]);
 
   useEffect(() => {
@@ -935,17 +1252,41 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             known.add(file.fingerprint);
             try {
               const saved = await persistScannedFile(new File(file.uri), file.fingerprint);
-              const meta = parseTrackName(file.name);
+              /**
+               * The file's own tags win over its name.
+               *
+               * A filename is a guess — `Title - Artist` and `Artist - Title` are
+               * both common, and videos add noise like "(Official Video)". The
+               * tags the user's file actually carries are authoritative, and they
+               * are also the only thing that still works after the import copies
+               * the file under a generated `scan-<hash>.mp3` name.
+               */
+              /**
+               * Only the header is read (`slice` → Blob), not the whole file: a
+               * 40 MB track would otherwise be loaded into memory just to look at
+               * the first few kilobytes of it.
+               */
+              const meta = await resolveIdentity({
+                fileName: file.name,
+                folderName: folder.name,
+                read: async (offset, length) => {
+                  const blob = new File(saved.uri).slice(offset, offset + length);
+                  return new Uint8Array(await blob.arrayBuffer());
+                },
+              });
               const entry: ImportedTrack = {
                 id: `imp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                title: meta.title || file.name,
+                title: meta.title,
                 artist: meta.artist,
-                album: folder.name,
+                album: meta.album,
                 duration: 0,
                 uri: saved.uri,
                 bytes: saved.bytes,
                 at: Date.now(),
                 fingerprint: file.fingerprint,
+                originalName: file.name,
+                year: meta.year,
+                track: meta.track,
               };
               importedRef.current = [entry, ...importedRef.current];
               added += 1;
@@ -1117,6 +1458,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     playingRef.current = nextPlaying;
     setIsPlaying(nextPlaying);
     if (nextPlaying) {
+      /**
+       * Activate the session *before* asking for sound. If activation fails the
+       * player still tries to play (a stale session may work), and any failure is
+       * surfaced via `audioError` instead of leaving the user with silence and a
+       * "playing" label.
+       */
+      void getSession()
+        .prepareForPlayback()
+        .catch(() => undefined);
       engine.play();
       const song = queueRef.current[indexRef.current];
       if (song && positionRef.current < 0.4) remember(song.id);
@@ -1126,7 +1476,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       engine.pause();
       mark('Paused');
     }
-  }, [ensureEngine, flash, mark, remember, syncNowPlaying]);
+  }, [ensureEngine, flash, getSession, mark, remember, syncNowPlaying]);
 
   const next = useCallback(() => {
     if (!queueRef.current.length) return;
@@ -1176,11 +1526,31 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const skipBy = useCallback(
     (sec: number) => {
-      positionRef.current = Math.min(
-        queueRef.current[indexRef.current]?.duration ?? 0,
-        Math.max(0, positionRef.current + sec),
-      );
-      engineRef.current?.skipBy(sec);
+      const engine = engineRef.current;
+      /**
+       * Let the engine place the playhead, then mirror what it actually did.
+       *
+       * This used to advance the stored position by `sec` unconditionally and
+       * tell the engine separately. Two things were wrong with that:
+       *
+       *   • At the end of a track the engine clamps the seek, but the ref still
+       *     moved — so "+15" on the last seconds showed a time past the end, and
+       *     the next seek started from a position the audio was never at.
+       *   • The ref and the engine each added `sec` to their own idea of the
+       *     position; once they drifted, every skip compounded the error.
+       *
+       * The engine owns the playhead, so it goes first and the ref follows.
+       */
+      if (engine) {
+        engine.skipBy(sec);
+        positionRef.current = engine.position;
+      } else {
+        positionRef.current = Math.min(
+          queueRef.current[indexRef.current]?.duration ?? 0,
+          Math.max(0, positionRef.current + sec),
+        );
+      }
+      setProgress(positionRef.current);
       notify();
     },
     [notify],
@@ -1225,10 +1595,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [flash],
   );
 
-  const cycleRepeat = useCallback(() => {
-    const order: RepeatMode[] = ['off', 'all', 'one'];
-    applyRepeat(order[(order.indexOf(repeatRef.current) + 1) % order.length]);
-  }, [applyRepeat]);
+  /**
+   * Shuffle → repeat-one → repeat-all → off, in one control.
+   *
+   * The player had a separate Shuffle toggle plus two "repeat" buttons ("1 song"
+   * and "All") crowded above the seek bar. Four mutually-exclusive playback modes
+   * should be one cycling button, which is also how a single 44pt target stays
+   * comfortably tappable.
+   */
+  const cyclePlayMode = useCallback(() => {
+    const mode = repeatRef.current;
+    if (shuffleRef.current) {
+      // Shuffle is a *queue order*, not a flag, so leaving it has to restore the
+      // original order — `toggleShuffle` already owns that and the repeat path.
+      toggleShuffle();
+      applyRepeat('one');
+    } else if (mode === 'one') {
+      applyRepeat('all');
+    } else if (mode === 'all') {
+      applyRepeat('off');
+    } else {
+      toggleShuffle();
+    }
+  }, [applyRepeat, toggleShuffle]);
 
   const setRepeatMode = useCallback(
     (mode: RepeatMode) => {
@@ -1595,11 +1984,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const last = q.length - 1;
     indexRef.current = last;
     setIndex(last);
-    positionRef.current = Math.max(0, q[last].duration - 4);
+    /**
+     * Land four seconds before the end so the handoff is audible.
+     *
+     * `duration` on an imported track starts at 1 s before the engine measures
+     * the file, and `1 - 4` clamped to 0 would "preview" the opening seconds
+     * instead of the ending. The engine only seeks usefully once it knows a
+     * length, so this defers to it and does nothing when there is nothing to
+     * measure yet.
+     */
+    const measured = engineRef.current?.duration ?? 0;
+    const length = measured > 0 ? measured : q[last].duration;
+    positionRef.current = length > 8 ? length - 4 : 0;
     playingRef.current = true;
     setIsPlaying(true);
     setPlayerSource(last, true);
-    engineRef.current?.seekTo(positionRef.current);
+    if (positionRef.current > 0) engineRef.current?.seekTo(positionRef.current);
     notify();
     mark('Previewing playlist handoff');
     flash('Handoff in a few seconds');
@@ -1757,6 +2157,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     sleep,
     handoff,
     notice,
+    dismissNotice: () => setNotice(null),
+    holdNotice: setNoticeHeld,
     syncing,
     scanLabel,
     folderScan,
@@ -1765,6 +2167,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     recents,
     progress,
     duration,
+    durationFor,
     audioError,
     flash,
     updateSettings,
@@ -1776,7 +2179,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     seekTo,
     skipBy,
     toggleShuffle,
-    cycleRepeat,
+    cyclePlayMode,
     setRepeatMode,
     toggleFavourite,
     isFav,

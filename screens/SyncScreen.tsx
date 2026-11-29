@@ -6,7 +6,9 @@ import { StackHeader } from '../components/Header';
 import { Pill } from '../components/ui';
 import type { IconName } from '../components/ui';
 import { persistImport } from '../lib/downloads';
-import { AUDIO_EXTENSIONS, parseTrackName } from '../lib/deviceScan';
+import { AUDIO_EXTENSIONS } from '../lib/deviceScan';
+import { resolveIdentity } from '../lib/metadata';
+import { File } from 'expo-file-system';
 import { dateLabel } from '../lib/format';
 import { success } from '../lib/haptics';
 import { usePlayer } from '../lib/player';
@@ -39,15 +41,32 @@ export function SyncScreen() {
       for (const asset of result.assets) {
         try {
           const saved = await persistImport(asset.uri, asset.name);
-          const meta = parseTrackName(asset.name);
+          /**
+           * The same resolver the folder scan uses.
+           *
+           * This path had its own copy of the naming logic and never learned to
+           * read tags, so a file added here was named from its filename while the
+           * identical file added by folder sync got its proper tags — the
+           * "shows a custom name instead of the song" report.
+           */
+          const meta = await resolveIdentity({
+            fileName: asset.name,
+            read: async (offset, length) => {
+              const blob = new File(saved.uri).slice(offset, offset + length);
+              return new Uint8Array(await blob.arrayBuffer());
+            },
+          });
           const song = player.addImported({
-            title: meta.title || asset.name,
+            title: meta.title,
             artist: meta.artist,
-            album: 'From Files',
+            album: meta.album,
             duration: 0,
             uri: saved.uri,
             bytes: saved.bytes,
             fingerprint: `${asset.uri}|${saved.bytes}`,
+            originalName: asset.name,
+            year: meta.year,
+            track: meta.track,
           });
           if (song) added += 1;
         } catch {

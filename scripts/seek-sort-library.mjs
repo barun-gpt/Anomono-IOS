@@ -171,18 +171,18 @@ clickAria(/^Library$/);
 await wait(900);
 check(
   'Library shows albums, artists, playlists, favourites',
-  /Albums/.test(text()) && /Artists/.test(text()) && /Playlists/.test(text()) && /Favourites/.test(text()) && /All Songs/.test(text()),
+  /Albums/.test(text()) && /Artists/.test(text()) && /Playlists/.test(text()) && /Favourites/.test(text()) && /Songs/.test(text()),
 );
 
 // The native stack keeps the tab shell mounted underneath, so a pushed screen's
 // content is appended at the end of the body text rather than replacing it.
 const tail = () => text().slice(-260);
 
-clickAria(/^All Songs,/);
+clickAria(/^Songs$/);
 await wait(1000);
 check(
-  'All Songs opens from Library',
-  /All Songs/.test(tail()) && /Zulu Nights/.test(tail()),
+  'Songs opens from Library',
+  /Songs/.test(tail()) && /Zulu Nights/.test(tail()),
   `screen tail was "${tail().slice(-90)}"`,
 );
 
@@ -196,7 +196,7 @@ const sections = [
 for (const [name, heading, content] of sections) {
   clickAria(/^Back$/);
   await wait(800);
-  clickAria(new RegExp(`^${name},`));
+  clickAria(new RegExp(`^${name}$`));
   await wait(1000);
   check(
     `Library → ${name} opens a real screen`,
@@ -207,7 +207,7 @@ for (const [name, heading, content] of sections) {
 
 clickAria(/^Back$/);
 await wait(800);
-clickAria(/^Favourites,/);
+clickAria(/^Favourites$/);
 await wait(1000);
 // Scope the assertion to the pushed screen: the tab shell stays mounted behind
 // it, and its "Recently added" rail legitimately contains every song.
@@ -221,15 +221,32 @@ clickAria(/^Back$/);
 await wait(800);
 
 // Title is primary, artist secondary — the reported inversion.
-const rowNodes = [...window.document.querySelectorAll('[aria-label^="Play "]')];
-const firstRow = rowNodes[0];
-const rowText = firstRow?.textContent ?? '';
-const titleAt = rowText.indexOf('Zulu Nights');
-const artistAt = rowText.indexOf('Ari Artist');
+// Back to the tab shell's own list first: the assertion is about a song row, and
+// the last thing opened was the Favourites screen.
+clickAria(/^Tracks$/);
+await wait(900);
+// `[aria-label^="Play "]` also matches the "Play All" pill, so require a song
+// row: it is the only "Play …" button that also carries a separator dot.
+const rowNodes = [...window.document.querySelectorAll('[role="button"][aria-label^="Play "]')].filter(
+  (n) => !/^Play (All|Pause)/.test(n.getAttribute('aria-label') ?? ''),
+);
+/**
+ * Assert on *every* row, not the first: the suite re-sorted to Artist further up,
+ * so which song leads is not the point — the order of title and artist inside a
+ * row is.
+ */
+const rows = rowNodes.map((n) => n.textContent ?? '').filter(Boolean);
+const ordered = rows.filter((row) => {
+  const title = ['Zulu Nights', 'Alpha Dawn', 'Mike Rain'].find((t) => row.includes(t));
+  // The seed gives one track a different artist, so look for whichever artist
+  // this row actually names rather than assuming they are all the same.
+  const artist = /(Ari|Bea) Artist/.exec(row);
+  return !!title && !!artist && row.indexOf(title) < artist.index;
+});
 check(
   'song title renders before the artist, not the album',
-  titleAt >= 0 && artistAt >= 0 && titleAt < artistAt,
-  `row text was "${rowText.slice(0, 80)}"`,
+  rows.length > 0 && ordered.length === rows.length,
+  `rows were ${rows.map((r) => `"${r.slice(0, 40)}"`).join(', ')}`,
 );
 
 // ---------------------------------------------------------------- Seek bar

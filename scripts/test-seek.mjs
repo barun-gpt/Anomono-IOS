@@ -16,13 +16,12 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-// lib/seek.ts is plain TypeScript with no imports: strip the types so Node can
-// run it directly, keeping this test dependency-free.
-const source = readFileSync(join(ROOT, 'lib', 'seek.ts'), 'utf8');
-const js = source
-  .replace(/export interface SeekContext \{[\s\S]*?\n\}\n/, '')
-  .replace(/export function clampSeek\(seconds: number, ctx: SeekContext\): \{ target: number; max: number \}/, 'export function clampSeek(seconds, ctx)')
-  .replace(/: \{ target: number; max: number \}/g, '');
+// Transpile with the project's TypeScript so this test keeps working as the
+// module grows (regex type-stripping breaks on the first interface).
+const ts = (await import('typescript')).default;
+const js = ts.transpileModule(readFileSync(join(ROOT, 'lib', 'seek.ts'), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText;
 
 const dir = mkdtempSync(join(tmpdir(), 'seek-'));
 const file = join(dir, 'seek.mjs');

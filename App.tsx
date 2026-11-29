@@ -150,9 +150,52 @@ function AppNavigator() {
             "A navigator can only contain 'Screen', 'Group' or 'React.Fragment' as its direct children",
             which crashed the app on launch.
           */}
-          <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: theme.bg }, animation: 'slide_from_right' }}>
+          {/**
+            Back-swipe, everywhere.
+            
+            iOS users expect the edge swipe to go back on *every* screen, and a
+            screen that does not respond reads as broken rather than deliberate.
+            Three separate things had made it inconsistent:
+            
+             • `fullScreenGestureEnabled` was never set, so the gesture only worked
+               from a narrow strip at the very left edge.
+             • The Now Playing screen was a `fullScreenModal`, which has no swipe
+               dismissal at all — the one screen users most want to flick away.
+             • Nothing handled the gesture inside a tab, so there was no way back
+               to the previous tab.
+            
+            Now: card-style swipes from anywhere across every pushed screen, a
+            downward dismiss on the player (it is presented modally, so down is the
+            expected direction), and MainShell handles a swipe for tab history.
+          */}
+          <Stack.Navigator
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: theme.bg },
+              animation: 'slide_from_right',
+              gestureEnabled: true,
+              fullScreenGestureEnabled: true,
+              // Keep the animation tied to the finger so a cancelled swipe springs
+              // back instead of snapping.
+              animationMatchesGesture: true,
+            }}
+          >
             <Stack.Screen name="Main" component={MainShell} />
-            <Stack.Screen name="NowPlaying" component={NowPlayingScreen} options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }} />
+            <Stack.Screen
+              name="NowPlaying"
+              component={NowPlayingScreen}
+              options={{
+                // A card rather than a fullScreenModal: `fullScreenModal` disables
+                // the dismiss gesture entirely. `slide_from_bottom` plus
+                // `presentation: 'modal'` keeps the sheet feel *and* the swipe.
+                presentation: 'modal',
+                animation: 'slide_from_bottom',
+                gestureEnabled: true,
+                gestureDirection: 'vertical',
+                fullScreenGestureEnabled: true,
+                animationMatchesGesture: true,
+              }}
+            />
             <Stack.Screen name="Playlist" component={PlaylistDetailScreen} />
             <Stack.Screen name="Library" component={LibrarySectionScreen} />
             <Stack.Screen name="Collection" component={CollectionScreen} />
@@ -172,6 +215,21 @@ function Boot() {
   const { hydrated } = usePlayer();
   const { ready } = useTheme();
   const [splash, setSplash] = useState(true);
+  /**
+   * A splash with no way out is a bricked app.
+   *
+   * The splash only lifts once the player says it has hydrated. Every terminal
+   * path in the hydrate effect sets that flag — but if one ever doesn't (a
+   * storage read that neither resolves nor throws, a platform where AsyncStorage
+   * never settles), the user is left on a logo forever with no way past it and
+   * nothing on screen saying so. The deadline below makes that failure survivable:
+   * the app opens regardless, and the user gets the "Pick a song" empty state
+   * instead of a frozen splash.
+   */
+  useEffect(() => {
+    const t = setTimeout(() => setSplash(false), 6000);
+    return () => clearTimeout(t);
+  }, []);
   if (!hydrated || !ready || splash) {
     return <Splash ready={hydrated && ready} onDone={() => setSplash(false)} />;
   }
