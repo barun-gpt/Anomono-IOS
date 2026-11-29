@@ -36,6 +36,8 @@ jobs:
           node scripts/smoke-test.mjs
           node scripts/e2e-web.mjs
           node scripts/e2e-imported.mjs
+          node scripts/test-seek.mjs
+          node scripts/seek-sort-library.mjs
 
   simulator:
     name: Unsigned simulator build

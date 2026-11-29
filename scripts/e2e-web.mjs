@@ -162,7 +162,7 @@ check('play starts and mini player appears', /Open now playing|Alpha Take/i.test
 
 clickLabel(/Open now playing/i);
 await wait(1200);
-check('Now Playing opens with transport controls', /Screen Off/.test(text()));
+check('Now Playing opens with transport controls', /Pause|Play/.test(text()) && /\d:\d\d/.test(text()));
 check('time display shows position', /\d:\d\d/.test(text()));
 
 const before = text();
@@ -174,33 +174,38 @@ clickLabel(/Next/);
 await wait(900);
 check('next track moves the queue', /Bravo Take/.test(text()) || /Charlie Take/.test(text()));
 
+// The app-wide menu is navigation-only now: Import local music, Settings,
+// Themes, Playback. Song actions live in the per-song sheet on Now Playing.
 clickLabel(/Menu/i);
 await wait(600);
-check('overflow menu opens with settings entries', /Equalizer|Sleep Timer|Settings/.test(text()));
+check(
+  'overflow menu offers Settings and Themes',
+  /Settings/.test(text()) && /Themes/.test(text()),
+);
 
-// The menu itself lives outside NavigationContainer, so this is the regression
-// test for "menu items do nothing": tapping Equalizer must actually change the
-// screen, not just close the sheet.
-clickLabel(/Equalizer/);
+clickLabel(/Settings/);
 await wait(900);
-check('menu navigation reaches the Equalizer screen', /Reset curve|Responding to playback/.test(text()));
+check('menu navigation reaches Settings', /Appearance|Playback|Library/i.test(text()));
 
-// Back must return to the shell, and the other menu destination must still work.
 clickLabel(/^Back$/);
 await wait(900);
 check('back returns from a pushed screen', /Play All|Alpha Take/.test(text()));
-clickLabel(/Menu/i);
-await wait(500);
-clickLabel(/Downloads/);
-await wait(900);
-check('menu navigation reaches Downloads', /Downloads|songs on this iPhone|No downloads/i.test(text()));
 
-// Sleep timer sheet is a modal, not a route: it must open and offer options.
-clickLabel(/Menu/i);
-await wait(500);
-clickLabel(/Sleep Timer/);
-await wait(600);
-check('sleep timer sheet opens with durations', /30 min|End of track|Off/.test(text()));
+// The per-song sheet: every playback option must be reachable from the ⋯ on the
+// Now Playing screen, not from the app-wide menu.
+clickLabel(/Open now playing/i);
+await wait(1200);
+clickLabel(/Song options/i);
+await wait(800);
+check(
+  'song options sheet has playback + song actions',
+  /Playback speed/.test(text()) && /Equaliser/.test(text()) && /Sleep timer/.test(text()) && /Add to playlist/.test(text()),
+);
+
+// Sleep timer lives inside that sheet now.
+clickLabel(/Sleep timer/i);
+await wait(900);
+check('sleep timer opens from the song sheet', /30 min|End of track|Off/i.test(text()));
 
 check('no runtime errors', problems.length === 0);
 if (problems.length) {

@@ -73,29 +73,16 @@ function song(
   };
 }
 
-export const ONLINE_SONGS: Song[] = [
-  song('o-espresso', 'Espresso', 'Sabrina Carpenter', 'Short n\' Sweet', 'short', 175, 'sun', '#1c1008', 'Pop', 2024, 'online'),
-  song('o-beautiful', 'Beautiful Things', 'Benson Boone', 'Fireworks & Rollerblades', 'fire', 180, 'fest', '#1a100c', 'Pop', 2024, 'online'),
-  song('o-toosweet', 'Too Sweet', 'Hozier', 'Unreal Unearth', 'unearth', 251, 'jazz', '#14140c', 'Indie', 2024, 'online'),
-  song('o-greedy', 'greedy', 'Tate McRae', 'Think Later', 'think', 131, 'portrait', '#1a0c14', 'Pop', 2023, 'online', undefined, undefined, undefined, true),
-  song('o-golden', 'Golden Hour', 'JVKE', 'Golden Hour', 'jvke', 209, 'blue', '#0c1420', 'Pop', 2022, 'online'),
-  song('o-brightside', 'Mr. Brightside', 'The Killers', 'Hot Fuss', 'hot', 222, 'live', '#1a0c10', 'Rock', 2004, 'online'),
-  song('o-neonrain', 'Neon Rain', 'Mira Vale', 'Night Service', 'night-service', 214, 'abstract', '#120818', 'Electronic', 2025, 'online', undefined, undefined, 'neon'),
-  song('o-glass', 'Glass Hearts', 'Arlo James', 'Clear', 'clear', 198, 'mesh', '#10101c', 'Electronic', 2025, 'online', undefined, undefined, 'neon'),
-  song('o-coral', 'Coral Line', 'June Park', 'High Summer', 'high-summer', 186, 'sun', '#1c140c', 'Pop', 2025, 'online'),
-  song('o-frost', 'First Frost', 'Lena Voss', 'Winter Room', 'winter-room', 203, 'blue', '#0e1620', 'Indie', 2025, 'online'),
-  song('o-amber', 'Amber Sky', 'The Lowlights', 'Late October', 'october', 221, 'warm', '#1a120c', 'Folk', 2024, 'online'),
-  song('o-pulse', 'Pulse Room', 'DJ Kite', 'Radar', 'radar', 248, 'dj', '#100818', 'Electronic', 2025, 'online', undefined, undefined, 'neon'),
-  song('o-slow', 'Slow Burn', 'Nova Hale', 'Low Light', 'low', 236, 'voice', '#140c10', 'R&B', 2024, 'online'),
-  song('o-satellite', 'Satellite', 'Youth Choir', 'Focus Signal', 'focus', 264, 'gradient', '#10141c', 'Ambient', 2023, 'online'),
-  song('o-quiet', 'Quiet Work', 'Nils Bergman', 'Focus Signal', 'focus', 312, 'fluid', '#101418', 'Ambient', 2022, 'online'),
-  song('o-daylight', 'Daylight Drive', 'Summer Radio', 'High Summer', 'high-summer', 198, 'fest', '#1a140e', 'Pop', 2025, 'online'),
-];
+/**
+ * The online/demo catalogue is gone: Anomono is a local-music player, so a tab
+ * of streamable demo content was removed along with the "Online Music" tab.
+ * Kept as an empty export only because `PlayerApi.online` is part of the public
+ * shape screens may read.
+ */
+export const ONLINE_SONGS: Song[] = [];
 
-const byId = new Map<string, Song>(ONLINE_SONGS.map((s) => [s.id, s]));
-
-export function getSong(id: string) {
-  return byId.get(id);
+export function getSong(_id: string): Song | undefined {
+  return undefined;
 }
 
 export function folderLabel(id?: string) {
@@ -112,26 +99,9 @@ export const OUTPUTS: { id: 'iphone' | 'airpods' | 'homepod' | 'carplay' | 'blue
 ];
 
 export const BUILT_IN: Playlist[] = [
-  { id: 'smart-fav', name: 'Favourites', description: 'Songs you\'ve loved', songIds: [], kind: 'smart', artwork: ART.portrait },
+  { id: 'smart-fav', name: 'Favourites', description: "Songs you've loved", songIds: [], kind: 'smart', artwork: ART.portrait },
   { id: 'smart-recent', name: 'Recently Played', description: 'Picked up where you left off', songIds: [], kind: 'smart', artwork: ART.red },
   { id: 'smart-played', name: 'Most Played', description: 'On repeat', songIds: [], kind: 'smart', artwork: ART.stage },
-  { id: 'smart-downloads', name: 'Downloads', description: 'Saved on this iPhone', songIds: [], kind: 'smart', artwork: ART.vinyl },
-  {
-    id: 'global-chart',
-    name: 'Global Chart',
-    description: "What's moving online right now",
-    songIds: ['o-espresso', 'o-beautiful', 'o-greedy', 'o-toosweet', 'o-golden', 'o-brightside'],
-    kind: 'online',
-    artwork: ART.sun,
-  },
-  {
-    id: 'pl-winter-room',
-    name: 'Winter Room',
-    description: 'Quiet, cold, and close',
-    songIds: ['o-frost', 'o-quiet', 'o-amber', 'o-slow', 'o-satellite'],
-    kind: 'online',
-    artwork: ART.blue,
-  },
 ];
 
 export function lyricsFor(song: Song) {

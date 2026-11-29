@@ -1,5 +1,6 @@
 import { createAudioPlayer, type AudioMetadata, type AudioPlayer, type AudioSource } from 'expo-audio';
 import { LOOPS } from './audio';
+import { clampSeek } from './seek';
 
 /**
  * A source is either a real audio location (file://, http(s)://, content://,
@@ -76,6 +77,8 @@ export class AudioEngine {
   private lastCommandAt = 0;
   /** True while the loaded source is a real audio file (not a bundled demo loop). */
   private realFile = false;
+  /** Last duration pushed to the UI, so a late-arriving native duration is sent once. */
+  private lastReportedDur = -1;
 
   private readonly onNativeStatus = (status: {
     didJustFinish?: boolean;
@@ -135,6 +138,7 @@ export class AudioEngine {
     this.pos = 0;
     this.sinceLoad = 0;
     this.lastReported = -1;
+    this.lastReportedDur = -1;
     this.wanted = autoplay;
     const native = this.toNativeSource(source);
     if (!native) {
@@ -191,15 +195,27 @@ export class AudioEngine {
   }
 
   seekTo(seconds: number) {
-    const max = this.trackDuration > 0 ? this.trackDuration : Math.max(0, seconds);
-    this.pos = Math.min(Math.max(0, seconds), max);
+    /**
+     * Clamp against the *loaded file's* length, never `trackDuration`.
+     *
+     * `trackDuration` is whatever the caller passed with `load()` — for an
+     * imported track that is the 1s placeholder, because the real length is only
+     * known once AVFoundation reports it. Clamping to it turned every seek into
+     * `Math.min(1, x)` → ~0s, i.e. the song restarted instead of scrubbing.
+     */
+    const { target: clamped, max } = clampSeek(seconds, {
+      realFile: this.realFile,
+      nativeDuration: this.nativeDuration,
+      trackDuration: this.trackDuration,
+    });
+    this.pos = clamped;
     const target = this.realFile ? this.pos : this.loopLength() > 0 ? this.pos % this.loopLength() : 0;
     try {
       void this.player?.seekTo(target).catch(() => {});
     } catch {}
     this.lastTick = Date.now();
     this.lastReported = this.pos;
-    this.opts.onProgress(this.pos, this.trackDuration);
+    this.opts.onProgress(this.pos, max > 0 ? max : this.trackDuration);
   }
 
   skipBy(delta: number) {
@@ -286,6 +302,16 @@ export class AudioEngine {
     return d && Number.isFinite(d) && d > 0.5 ? d : 0;
   }
 
+  /** Length of the file currently loaded (0 for demo loops / before load). */
+  get duration() {
+    return this.realFile ? this.nativeDuration : this.trackDuration;
+  }
+
+  /** True when the loaded source is a real file rather than a bundled demo loop. */
+  get isRealFile() {
+    return this.realFile;
+  }
+
   private tick() {
     if (!this.wanted) {
       this.lastTick = Date.now();
@@ -313,8 +339,12 @@ export class AudioEngine {
         this.opts.onEnded();
         return;
       }
-      if (Math.abs(this.pos - this.lastReported) >= 0.1) {
+      // Report when the position moves *or* the duration changes: the native
+      // duration arrives a tick or two after load, and without that update the
+      // seek bar stays at "unknown length" and every seek clamps to 0.
+      if (Math.abs(this.pos - this.lastReported) >= 0.1 || dur !== this.lastReportedDur) {
         this.lastReported = this.pos;
+        this.lastReportedDur = dur;
         this.opts.onProgress(this.pos, dur);
       }
       return;

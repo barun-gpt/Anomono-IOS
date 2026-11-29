@@ -13,10 +13,13 @@ export function MiniPlayer() {
   const { theme } = useTheme();
   const dock = useDock();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const { current, isPlaying, isBuffering, toggle, isFav, toggleFavourite, output, progress } = usePlayer();
+  const { current, isPlaying, isBuffering, toggle, isFav, toggleFavourite, output, progress, duration } = usePlayer();
   const pos = progress;
   if (!current) return null;
-  const ratio = current.duration ? Math.min(1, pos / current.duration) : 0;
+  // Prefer the measured length: an imported track's queue entry carries a 1s
+  // placeholder until the file is loaded, which pinned this bar at 100%.
+  const total = duration > 0 ? duration : current.duration || 0;
+  const ratio = total ? Math.min(1, pos / total) : 0;
   const device = OUTPUTS.find((d) => d.id === output);
   return (
     <View style={{ position: 'absolute', left: 16, right: 16, bottom: dock.miniBottom, zIndex: 11 }}>

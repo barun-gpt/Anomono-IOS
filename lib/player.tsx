@@ -14,6 +14,7 @@ import { AudioEngine, type EngineSnapshot } from './audioEngine';
 import { loopIndexFor } from './audio';
 import { BUILT_IN, ONLINE_SONGS, getSong } from './catalog';
 import { presetById } from './eq';
+import { clampSeek } from './seek';
 import { setHapticsEnabled, success } from './haptics';
 import { cancelDownload, downloadSong, removeLocalFile } from './downloads';
 import { parseTrackName, persistScannedFile, scanDirectory } from './deviceScan';
@@ -39,6 +40,7 @@ export const defaultSettings: Settings = {
   autoNextPlaylist: true,
   crossfade: false,
   sort: 'added',
+  sort2: 'recent',
   haptics: true,
 };
 
@@ -163,8 +165,7 @@ function importedToSong(t: ImportedTrack): Song {
  */
 function resolveAnyId(id: string, imported: ImportedTrack[]): Song | undefined {
   const track = imported.find((t) => t.id === id);
-  if (track) return importedToSong(track);
-  return getSong(id);
+  return track ? importedToSong(track) : undefined;
 }
 
 export interface PlayerApi {
@@ -308,7 +309,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [lastScan, setLastScan] = useState<number | null>(null);
   const [savedPlaylists, setSavedPlaylists] = useState<string[]>([]);
   const [progress, setProgress] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [duration, setDurationState] = useState(0);
+  const setDuration = useCallback((d: number) => {
+    durationRef.current = d;
+    setDurationState(d);
+  }, []);
   const [audioError, setAudioError] = useState<string | null>(null);
 
   const queueRef = useRef<Song[]>([]);
@@ -319,6 +324,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const settingsRef = useRef(settings);
   const sourceRef = useRef<QueueSource | null>(null);
   const positionRef = useRef(0);
+  const durationRef = useRef(0);
   const seekingRef = useRef(false);
   const listeners = useRef(new Set<(n: number) => void>());
   const orderRef = useRef<Song[] | null>(null);
@@ -355,7 +361,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
    * why demo songs appeared in Tracks next to real imported files.
    */
   const library = useMemo(() => importedSongs, [importedSongs]);
-  const allSongs = useMemo(() => [...library, ...ONLINE_SONGS], [library]);
+  const allSongs = useMemo(() => library, [library]);
 
   playlistsRef.current = playlists;
   settingsRef.current = settings;
@@ -433,8 +439,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             .map(([id]) => resolveAnyId(id, importedRef.current))
             .filter(isSong);
         }
-        if (p.id === 'smart-downloads')
-          return downloadsRef.current.map((id) => resolveAnyId(id, importedRef.current)).filter(isSong);
         return [];
       }
       return p.songIds
@@ -598,7 +602,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       onProgress: (pos, dur) => {
         positionRef.current = pos;
         setProgress(pos);
-        setDuration(dur);
+        // Prefer the file's real length. Imported tracks are added with a
+        // placeholder `duration: 1` until AVFoundation reports the true one, and
+        // the seek bar divided by that 1 — so every drag mapped to ~0s and the
+        // song appeared to restart instead of scrubbing.
+        setDuration(dur > 0 ? dur : 0);
       },
       onEnded: () => {
         const cb = engineCallbacks.current;
@@ -768,10 +776,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (data.repeat === 'off' || data.repeat === 'all' || data.repeat === 'one') setRepeat(data.repeat);
           setShuffle(!!data.shuffle);
           if (typeof data.lastScan === 'number') setLastScan(data.lastScan);
-          const pool = [...ONLINE_SONGS, ...imported.map(importedToSong)];
-          // Imported tracks are not in the static online catalog, so resolving
-          // only against ONLINE_SONGS silently dropped them from the restored
-          // queue (and the queue could end up empty).
+          const pool = imported.map(importedToSong);
+          // Only imported tracks can be restored: the demo catalog is gone, so
+          // any other id is stale state from an older build and must be dropped.
           const resolved = (strArray(data.queueIds) ?? [])
             .map((id) => pool.find((s) => s.id === id))
             .filter(isSong);
@@ -1148,8 +1155,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const seekTo = useCallback(
     (sec: number) => {
-      const dur = queueRef.current[indexRef.current]?.duration ?? 0;
-      const target = Math.min(dur, Math.max(0, sec));
+      // The engine's loaded length wins over the queue entry: an imported track
+      // carries a placeholder duration until the native player reports the real
+      // one, and clamping to that placeholder collapsed every seek to ~0s.
+      const engine = engineRef.current;
+      const { target } = clampSeek(sec, {
+        // The engine is the only component that knows whether what is loaded is a
+        // real file, and how long it actually is.
+        realFile: engine?.isRealFile ?? false,
+        nativeDuration: engine?.nativeDuration ?? 0,
+        trackDuration: engine?.duration || durationRef.current || queueRef.current[indexRef.current]?.duration || 0,
+      });
       positionRef.current = target;
       setProgress(target);
       engineRef.current?.seekTo(target);
@@ -1700,8 +1716,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             .map(([id]) => resolveAnyId(id, importedTracks))
             .filter(isSong);
         }
-        if (playlist.id === 'smart-downloads')
-          return downloads.map((id) => resolveAnyId(id, importedTracks)).filter(isSong);
         return [];
       }
       return playlist.songIds

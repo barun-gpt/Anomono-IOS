@@ -2,15 +2,28 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, RefreshControl, Text, View, useWindowDimensions } from 'react-native';
+import { FlatList, RefreshControl, Text, View } from 'react-native';
 import { SelectionBar } from '../components/SelectionBar';
+import { SortMenu } from '../components/SortMenu';
 import { TrackActionsSheet } from '../components/TrackActionsSheet';
-import { Cover, EmptyState, OptionRow, Pill, Press, useDock } from '../components/ui';
+import { EmptyState, Pill, Press, SongRow, useDock } from '../components/ui';
 import { usePlayer } from '../lib/player';
 import { font, useTheme } from '../lib/theme';
 import type { RootStackParamList, ScrollToTopRef, Song } from '../lib/types';
-import { SongRow } from '../components/ui';
 
+/**
+ * Tracks — the main list of the user's own music.
+ *
+ * Changes from the previous design:
+ *  • "Sort by" is a visible control on this screen, not a hidden menu row that
+ *    cycled values blindly.
+ *  • The Favourites filter chip is gone: favourites live in Library, so this
+ *    screen has one job and one primary action.
+ *  • The large hero card is gone. It duplicated the first row, consumed the top
+ *    of the screen and pushed the list down; a compact "now playing" strip takes
+ *    its place and only appears when something is actually loaded.
+ *  • Rows carry only play + ⋯, so nothing overlaps.
+ */
 export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
   const listRef = useRef<FlatList<Song>>(null);
   useEffect(() => {
@@ -20,39 +33,33 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
       scrollTop.current = null;
     };
   }, [scrollTop]);
+
   const { theme } = useTheme();
   const dock = useDock();
   const player = usePlayer();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const [favOnly, setFavOnly] = useState(false);
   const [actionsFor, setActionsFor] = useState<string[]>([]);
-  const { width } = useWindowDimensions();
-  const artW = Math.min(250, Math.min(width, 480) - 120);
 
+  const sort = player.settings.sort2 ?? 'recent';
   const data = useMemo(() => {
-    let list = favOnly ? player.library.filter((s) => player.favourites.includes(s.id)) : [...player.library];
-    if (player.settings.sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
-    else if (player.settings.sort === 'artist') list.sort((a, b) => a.artist.localeCompare(b.artist));
-    else if (player.settings.sort === 'duration') list.sort((a, b) => a.duration - b.duration);
+    const list = [...player.library];
+    if (sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
+    else if (sort === 'artist') list.sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
+    else if (sort === 'album') list.sort((a, b) => a.album.localeCompare(b.album) || a.title.localeCompare(b.title));
+    else list.sort((a, b) => a.title.localeCompare(b.title));
     return list;
-  }, [favOnly, player.favourites, player.library, player.settings.sort]);
-
-  // No demo fallback: an empty library shows the empty state instead of a
-  // fabricated "featured" song that could not be played.
-  const hero = player.current ?? player.library[0] ?? null;
-  const recentSongs = player.recents
-    .map((id) => player.allSongs.find((s) => s.id === id))
-    .filter((s): s is Song => !!s)
-    .slice(0, 8);
+  }, [player.library, sort]);
 
   const playVisible = (shuf = false) => {
     if (!data.length) {
-      player.flash(favOnly ? 'No favourites yet' : 'Library is still syncing');
+      player.flash('No music yet — add a folder first');
       return;
     }
-    player.playAll(data, { id: favOnly ? 'smart-fav' : 'tracks', name: favOnly ? 'Favourites' : 'Tracks', kind: favOnly ? 'smart' : 'tracks' }, shuf);
+    player.playAll(data, { id: 'tracks', name: 'Tracks', kind: 'tracks' }, shuf);
     nav.navigate('NowPlaying');
   };
+
+  const current = player.current;
 
   return (
     <FlatList
@@ -61,79 +68,77 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
       data={data}
       keyExtractor={(s) => s.id}
       contentContainerStyle={{ paddingBottom: dock.listPad, paddingHorizontal: 12 }}
-      refreshControl={<RefreshControl refreshing={player.syncing} onRefresh={() => player.startSync('refresh')} tintColor={theme.text} />}
+      refreshControl={
+        <RefreshControl
+          refreshing={player.syncing}
+          onRefresh={() => void (player.folders.length ? player.startSync('refresh') : player.addFolderAndScan())}
+          tintColor={theme.text}
+        />
+      }
       ListHeaderComponent={
-        <View style={{ paddingBottom: 8 }}>
-          <View style={{ marginBottom: 12 }}>
-            <SelectionBar songs={data} />
-            <OptionRow>
-              <Pill icon="play" label="Play All" onPress={() => playVisible(false)} />
-              <Pill icon="shuffle" label="Shuffle" onPress={() => playVisible(true)} />
-              <Pill icon={favOnly ? 'heart' : 'heart-outline'} label="Favourites" active={favOnly} onPress={() => setFavOnly((v) => !v)} />
-              {/* One press rescans every granted folder and imports anything new. */}
-              <Pill
-                icon={player.syncing ? 'hourglass-outline' : 'sync'}
-                label={player.syncing ? 'Syncing…' : 'Auto-sync'}
-                onPress={() => void (player.folders.length ? player.startSync('refresh') : player.addFolderAndScan())}
-              />
-            </OptionRow>
-          </View>
-          {hero ? (
-            <Press onPress={() => nav.navigate('NowPlaying')} label="Open player">
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 10, paddingHorizontal: 4 }}>
-                <Cover uri={hero.artwork} fallback={hero.fallback} style={{ width: artW * 0.42, height: artW * 0.42, borderRadius: 16 }} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: theme.textMute, fontFamily: font.medium, fontSize: 11, letterSpacing: 1, textTransform: 'uppercase' }}>
-                    {player.isPlaying ? 'Now playing' : 'Up next'}
-                  </Text>
-                  <Text numberOfLines={1} style={{ color: theme.text, fontFamily: font.bold, fontSize: 20, marginTop: 4 }}>
-                    {hero.title}
-                  </Text>
-                  <Text numberOfLines={1} style={{ color: theme.textDim, fontFamily: font.regular, fontSize: 14, marginTop: 2 }}>
-                    {hero.artist}
-                  </Text>
-                </View>
+        <View style={{ paddingBottom: 6 }}>
+          <SelectionBar songs={data} />
+
+          {/* Now playing strip — compact, and absent until something is loaded. */}
+          {current ? (
+            <Press
+              label="Open player"
+              onPress={() => nav.navigate('NowPlaying')}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 12,
+                backgroundColor: theme.card,
+                borderRadius: 18,
+                padding: 12,
+                marginBottom: 12,
+              }}
+            >
+              <Ionicons name="pulse" size={20} color={theme.accent} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text numberOfLines={1} style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15 }}>
+                  {current.title}
+                </Text>
+                <Text numberOfLines={1} style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12, marginTop: 1 }}>
+                  {player.isPlaying ? 'Playing' : 'Paused'} · {current.artist}
+                </Text>
               </View>
+              <Ionicons name="chevron-forward" size={18} color={theme.textMute} />
             </Press>
           ) : null}
-          {recentSongs.length > 0 && !favOnly ? (
-            <View style={{ marginTop: 8, marginBottom: 6 }}>
-              <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 16, paddingHorizontal: 8, marginBottom: 8 }}>Recently played</Text>
-              <FlatList
-                horizontal
-                data={recentSongs}
-                keyExtractor={(s) => s.id}
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ paddingHorizontal: 8, gap: 10 }}
-                renderItem={({ item }) => (
-                  <Press
-                    onPress={() => {
-                      player.playSong(item, recentSongs, { id: 'smart-recent', name: 'Recently Played', kind: 'smart' });
-                      nav.navigate('NowPlaying');
-                    }}
-                  >
-                    <View style={{ width: 92 }}>
-                      <Cover uri={item.artwork} fallback={item.fallback} style={{ width: 92, height: 92, borderRadius: 16 }} />
-                      <Text numberOfLines={1} style={{ color: theme.text, fontFamily: font.medium, fontSize: 12, marginTop: 6 }}>{item.title}</Text>
-                    </View>
-                  </Press>
-                )}
-              />
-            </View>
-          ) : null}
-          <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 16, paddingHorizontal: 8, marginTop: 12, marginBottom: 4 }}>
-            {favOnly ? 'Favourites' : 'All tracks'}
-          </Text>
+
+          {/* Primary actions + the visible sort control. */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10, paddingHorizontal: 2 }}>
+            <Pill icon="play" label="Play All" onPress={() => playVisible(false)} />
+            <Pill icon="shuffle" label="Shuffle" onPress={() => playVisible(true)} />
+            <View style={{ flex: 1 }} />
+            <SortMenu
+              value={sort}
+              onChange={(v) => {
+                player.updateSettings({ sort2: v });
+                listRef.current?.scrollToOffset({ offset: 0, animated: true });
+              }}
+            />
+          </View>
+
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 8, marginBottom: 2 }}>
+            <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 16 }}>All tracks</Text>
+            <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12 }}>
+              {data.length} song{data.length === 1 ? '' : 's'}
+            </Text>
+          </View>
         </View>
       }
       renderItem={({ item }) => (
         <SongRow
           song={item}
-          onPress={() => player.playSong(item, data, { id: favOnly ? 'smart-fav' : 'tracks', name: favOnly ? 'Favourites' : 'Tracks', kind: favOnly ? 'smart' : 'tracks' })}
-          // Long-press starts multi-select (handled inside SongRow), this adds a
-          // per-row entry point to the same action sheet.
+          onPress={() => player.playSong(item, data, { id: 'tracks', name: 'Tracks', kind: 'tracks' })}
           trailing={
-            <Press onPress={() => setActionsFor([item.id])} label={`Actions for ${item.title}`} style={{ paddingHorizontal: 6 }}>
+            <Press
+              label={`Actions for ${item.title}`}
+              onPress={() => setActionsFor([item.id])}
+              style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+            >
               <Ionicons name="ellipsis-horizontal" size={18} color={theme.textMute} />
             </Press>
           }
@@ -141,23 +146,14 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
       )}
       ListEmptyComponent={
         <EmptyState
-          icon={favOnly ? 'heart-outline' : 'sync'}
-          title={favOnly ? 'No favourites yet' : player.syncing ? 'Scanning your folders' : 'No music yet'}
-          body={
-            favOnly
-              ? 'Tap the heart on any song. Favourites stay on this phone.'
-              : 'Grant access to a folder and Anomono will import every audio file inside it, including subfolders. Auto-sync runs again on each launch.'
-          }
-          action={favOnly ? undefined : 'Choose a folder'}
-          onAction={favOnly ? undefined : () => void player.addFolderAndScan()}
+          icon="musical-notes-outline"
+          title={player.syncing ? 'Scanning your folders' : 'No music yet'}
+          body="Grant access to a folder and Anomono imports every audio file inside it, including subfolders. Auto-sync runs again on each launch."
+          action={player.syncing ? undefined : 'Add music'}
+          onAction={player.syncing ? undefined : () => nav.navigate('Sync')}
         />
       }
-      ListFooterComponent={
-        <TrackActionsSheet
-          ids={actionsFor}
-          onClose={() => setActionsFor([])}
-        />
-      }
+      ListFooterComponent={<TrackActionsSheet ids={actionsFor} onClose={() => setActionsFor([])} />}
     />
   );
 }

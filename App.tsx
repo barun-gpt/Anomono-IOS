@@ -21,12 +21,13 @@ import { PlayerProvider, usePlayer } from './lib/player';
 import { SelectionProvider } from './lib/selection';
 import { font, ThemeProvider, useTheme } from './lib/theme';
 import type { RootStackParamList } from './lib/types';
-import { DownloadsScreen } from './screens/DownloadsScreen';
 import { EqualizerScreen } from './screens/EqualizerScreen';
+import { CollectionScreen, LibrarySectionScreen } from './screens/LibrarySectionScreen';
 import { MainShell } from './screens/MainShell';
 import { NowPlayingScreen } from './screens/NowPlayingScreen';
 import { PlaylistDetailScreen } from './screens/PlaylistDetailScreen';
 import { SearchScreen } from './screens/SearchScreen';
+import { SettingsScreen } from './screens/SettingsScreen';
 import { SyncScreen } from './screens/SyncScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
@@ -153,7 +154,9 @@ function AppNavigator() {
             <Stack.Screen name="Main" component={MainShell} />
             <Stack.Screen name="NowPlaying" component={NowPlayingScreen} options={{ presentation: 'fullScreenModal', animation: 'slide_from_bottom' }} />
             <Stack.Screen name="Playlist" component={PlaylistDetailScreen} />
-            <Stack.Screen name="Downloads" component={DownloadsScreen} />
+            <Stack.Screen name="Library" component={LibrarySectionScreen} />
+            <Stack.Screen name="Collection" component={CollectionScreen} />
+            <Stack.Screen name="Settings" component={SettingsScreen} />
             <Stack.Screen name="Sync" component={SyncScreen} />
             <Stack.Screen name="Search" component={SearchScreen} />
             <Stack.Screen name="Equalizer" component={EqualizerScreen} />

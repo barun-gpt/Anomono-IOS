@@ -81,6 +81,8 @@ export interface Settings {
   autoNextPlaylist: boolean;
   crossfade: boolean;
   sort: SortMode;
+  /** Tracks list ordering, exposed as the "Sort by" dropdown on the Tracks screen. */
+  sort2: SortMode2;
   /** Haptic feedback on taps and long presses. */
   haptics: boolean;
 }
@@ -111,12 +113,32 @@ export type SleepMode =
   | { kind: 'playlist' }
   | null;
 
+export type SortMode2 = 'recent' | 'title' | 'artist' | 'album';
+
+export type LibraryRoute =
+  | 'AllSongs'
+  | 'Albums'
+  | 'Artists'
+  | 'Playlists'
+  | 'Favourites'
+  | 'Folders';
+
+/** Album or artist drill-down target. */
+export interface Collection {
+  kind: 'album' | 'artist';
+  name: string;
+}
+
 export type RootStackParamList = {
   Main: undefined;
   NowPlaying: undefined;
   Playlist: { id: string };
-  Downloads: undefined;
   Sync: undefined;
   Search: undefined;
   Equalizer: undefined;
+  /** Library destinations, pushed from the Library tab. */
+  Library: { section: LibraryRoute };
+  /** Tracks of one album or one artist. */
+  Collection: { kind: 'album' | 'artist'; name: string };
+  Settings: undefined;
 };
