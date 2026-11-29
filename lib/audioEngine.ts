@@ -79,6 +79,8 @@ export class AudioEngine {
   private realFile = false;
   /** Last duration pushed to the UI, so a late-arriving native duration is sent once. */
   private lastReportedDur = -1;
+  /** Scratch player used only to measure files that are not currently loaded. */
+  private probePlayer: AudioPlayer | null = null;
 
   private readonly onNativeStatus = (status: {
     didJustFinish?: boolean;
@@ -174,6 +176,55 @@ export class AudioEngine {
       } catch {}
     }
     this.opts.onProgress(0, this.trackDuration);
+  }
+
+  /**
+   * Read the length of a file without disturbing playback.
+   *
+   * Imported tracks are stored with `duration: 0` (a folder walk copies files,
+   * it does not decode them), which left every row showing `0:00`. The main
+   * player is busy with whatever is playing, so measuring a *different* file
+   * needs its own instance — `replace()` on the live player would stop the music
+   * to answer the question.
+   */
+  async probeDuration(source: ResolvableSource, timeoutMs = 5000): Promise<number> {
+    const native = this.toNativeSource(source);
+    if (!native) return 0;
+    if (!this.probePlayer) {
+      try {
+        this.probePlayer = createAudioPlayer(null, { updateInterval: 250 });
+      } catch {
+        return 0;
+      }
+    }
+    const probe = this.probePlayer;
+    return new Promise<number>((resolve) => {
+      let settled = false;
+      let poll: ReturnType<typeof setInterval> | null = null;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const finish = (seconds: number) => {
+        if (settled) return;
+        settled = true;
+        if (poll) clearInterval(poll);
+        if (timer) clearTimeout(timer);
+        try {
+          probe.pause();
+        } catch {}
+        resolve(Number.isFinite(seconds) && seconds > 0 ? seconds : 0);
+      };
+      try {
+        probe.replace(native);
+        // AVFoundation reports duration asynchronously; polling is the only
+        // portable way to wait for it without a status callback per probe.
+        poll = setInterval(() => {
+          const d = probe.duration;
+          if (d && Number.isFinite(d) && d > 0.5) finish(d);
+        }, 120);
+        timer = setTimeout(() => finish(0), timeoutMs);
+      } catch {
+        finish(0);
+      }
+    });
   }
 
   play() {
@@ -388,6 +439,10 @@ export class AudioEngine {
     if (this.ticker) clearInterval(this.ticker);
     this.ticker = null;
     this.clearLockScreen();
+    try {
+      this.probePlayer?.remove();
+    } catch {}
+    this.probePlayer = null;
     try {
       this.player?.remove();
     } catch {}

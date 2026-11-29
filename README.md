@@ -341,11 +341,42 @@ Every file and line was reviewed. The following were real defects:
     "Sort by" moved out of the menu onto the Tracks screen as a labelled
     dropdown.
 
+61. **Every song read 0:00.** Imported tracks are stored with `duration: 0`
+    because a folder walk copies files rather than decoding them, and nothing
+    ever filled the value in. `lib/durations.ts` now measures each file once (with
+    its own scratch player, so probing never interrupts playback), writes the
+    length onto the track and persists it with the library. A file that cannot be
+    measured yet is retried rather than cached as zero, and rows show `--:--`
+    instead of a confident, wrong `0:00`.
+62. **Two now-playing cards on Tracks.** The compact strip at the top of the list
+    duplicated the floating mini player below it; the strip is gone.
+63. **The Library was a grid of square tiles with a count on each.** It is now a
+    single column of text rows with hairline separators, as in the iOS Music app.
+    Counts, the "Recently added" rail and the logo eyebrow row above every title
+    are gone: the destinations state their own contents.
+64. **Switching tabs fired a gradient bar across the whole screen.** Deleted.
+65. **The player had three controls for two ideas** — a Shuffle toggle in the
+    transport row plus separate "1 song" and "All" repeat buttons above the seek
+    bar. One button to the left of the seek bar now cycles
+    shuffle → repeat one → repeat all → off.
+66. **The glass was not adjustable.** Settings → Glass now exposes transparency,
+    blur radius and how strongly the accent tints the active tab, with a live
+    preview and a reset. The values feed every frosted surface.
+67. **The active-tab tint did nothing for hex accents.** `tintOver` only parsed
+    `rgba(…)`, and theme accents are hex, so it returned the base colour
+    unchanged. Colour helpers now parse both, and are unit-tested
+    (`scripts/test-colour.mjs`) — the failure was invisible to a UI test.
+68. **The seek bar had no accessibility value on web.** react-native-web ignores
+    the nested `accessibilityValue` object iOS reads; the slider now also sets the
+    flat `accessibilityValueNow/Min/Max` props, so it is exposed as an adjustable
+    control with a position.
+
 ## Features added
 
 - **Real playback engine** (play/pause/seek/±15 s/speed/volume) with
   background audio, lock-screen metadata and interruption handling.
-- **Library tab**: All Songs, Albums, Artists, Playlists, Favourites and Folders.
+- **Library tab**: Songs, Playlists, Artists, Albums, Favourites and Folders.
+- **Glass controls** in Settings: transparency, blur and active-tab tint.
 - **Visible "Sort by"** on the Tracks screen (recent / title / artist / album).
 - **Per-song ⋯ menu** on the player with everything about that track.
 - **Device folder sync.** Grant a folder through the iOS picker; Anomono walks it

@@ -61,6 +61,12 @@ export function Glass({
   float?: boolean;
 }) {
   const { theme } = useTheme();
+  /**
+   * The blur radius is a user preference (Settings → Glass). `intensity` is this
+   * surface's own weight within that scale, so a subtle sheet and the floating tab
+   * bar still read differently at the same setting.
+   */
+  const blurPx = Math.max(0, Math.round((theme.glassBlur ?? 22) * (intensity / 46)));
   const inner = (
     <View
       style={[
@@ -71,13 +77,23 @@ export function Glass({
           borderColor: theme.glassBorder,
           backgroundColor: theme.glass,
         },
-        Platform.OS === 'web'
-          ? ({ backdropFilter: 'blur(22px) saturate(165%)', WebkitBackdropFilter: 'blur(22px) saturate(165%)' } as object)
+        Platform.OS === 'web' && blurPx > 0
+          ? ({
+              backdropFilter: `blur(${blurPx}px) saturate(165%)`,
+              WebkitBackdropFilter: `blur(${blurPx}px) saturate(165%)`,
+            } as object)
           : null,
         style,
       ]}
     >
-      <BlurView intensity={intensity} tint={theme.dark ? 'dark' : 'light'} style={StyleSheet.absoluteFill} pointerEvents="none" />
+      {blurPx > 0 ? (
+        <BlurView
+          intensity={Math.min(100, Math.round(blurPx * 2.4))}
+          tint={theme.dark ? 'dark' : 'light'}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+      ) : null}
       <LinearGradient
         pointerEvents="none"
         colors={[theme.sheen, 'transparent']}
@@ -245,22 +261,43 @@ export function EqBars({ color, active }: { color: string; active: boolean }) {
   );
 }
 
+/**
+ * A song row, in the style of the iOS Music app.
+ *
+ * Rows are a plain line of text with a hairline underneath — no thumbnail, no
+ * filled card, no rounded box. The artwork is still available in the player and
+ * in grouped lists; repeating it in every row made a dense list read as a wall of
+ * tiles, and the square thumbnail was the "cards are square shaped" complaint.
+ *
+ * `showArtwork` exists for the album/artist drill-downs, where the single cover
+ * at the top of the screen already does that job.
+ */
 export function SongRow({
   song,
   onPress,
   onLongPress,
   subtitle,
   trailing,
+  showArtwork = false,
+  hideArtwork = false,
+  leading,
+  isLast = false,
 }: {
   song: Song;
   onPress: () => void;
   onLongPress?: () => void;
   subtitle?: string;
   trailing?: React.ReactNode;
+  /** Render the small cover at the left. Off by default (Apple-Music style). */
+  showArtwork?: boolean;
+  /** Render a hairline under the row. Suppressed on the last row of a group. */
+  isLast?: boolean;
+  hideArtwork?: boolean;
+  leading?: React.ReactNode;
 }) {
   const { theme } = useTheme();
   const sel = useSelection();
-  const { current, isPlaying, inProgress, downloads } = usePlayer();
+  const { current, isPlaying, inProgress, downloads, durationFor } = usePlayer();
   const active = current?.id === song.id;
   const selected = sel.has(song.id);
   /**
@@ -270,58 +307,69 @@ export function SongRow({
    */
   const sub = subtitle ?? `${song.artist}${song.album ? ` · ${song.album}` : ''}`;
   const dl = inProgress[song.id];
+  /**
+   * An imported file has no stored length until it has been measured, which used
+   * to render a confident and wrong `0:00` on every row. Unknown lengths show a
+   * dash instead of a false zero.
+   */
+  const seconds = durationFor ? durationFor(song) : song.duration;
+  const time = seconds > 0 ? clock(seconds) : '--:--';
 
   return (
-    <View
-      style={[
-        styles.row,
-        {
-          backgroundColor: active ? theme.card : 'transparent',
-          // Extra right padding so the ⋯ button never sits against the edge or
-          // collides with the duration text.
-          paddingRight: 6,
-        },
-      ]}
-    >
-      <Press
-        onPress={() => (sel.active ? sel.toggle(song.id) : onPress())}
-        onLongPress={() => (onLongPress ? onLongPress() : sel.start(song.id))}
-        label={`Play ${song.title}`}
-        fill
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 }}>
-          {sel.active ? (
-            <Ionicons
-              name={selected ? 'checkmark-circle' : 'ellipse-outline'}
-              size={22}
-              color={selected ? theme.accent : theme.textMute}
-            />
-          ) : null}
-          <View style={[styles.thumb, { backgroundColor: song.fallback }]}>
-            <Cover uri={song.artwork} fallback={song.fallback} style={StyleSheet.absoluteFill} />
-            {active && isPlaying ? (
-              <View style={styles.thumbEq}>
-                <EqBars color="#fff" active />
+    <View>
+      <View style={[styles.row, { backgroundColor: active ? theme.card : 'transparent' }]}>
+        <Press
+          onPress={() => (sel.active ? sel.toggle(song.id) : onPress())}
+          onLongPress={() => (onLongPress ? onLongPress() : sel.start(song.id))}
+          label={`Play ${song.title}`}
+          fill
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+            {sel.active ? (
+              <Ionicons
+                name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                size={22}
+                color={selected ? theme.accent : theme.textMute}
+              />
+            ) : null}
+            {leading}
+            {showArtwork && !hideArtwork ? (
+              <View style={[styles.thumb, { backgroundColor: song.fallback }]}>
+                <Cover uri={song.artwork} fallback={song.fallback} style={StyleSheet.absoluteFill} />
+                {active && isPlaying ? (
+                  <View style={styles.thumbEq}>
+                    <EqBars color="#fff" active />
+                  </View>
+                ) : null}
+              </View>
+            ) : active && isPlaying ? (
+              <View style={{ width: 14, alignItems: 'center' }}>
+                <EqBars color={theme.accent} active />
               </View>
             ) : null}
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                numberOfLines={1}
+                style={{ color: active ? theme.accent : theme.text, fontFamily: active ? font.semibold : font.medium, fontSize: 16 }}
+              >
+                {song.title}
+                {song.explicit ? <Text style={{ color: theme.textMute, fontSize: 11 }}>  E</Text> : null}
+              </Text>
+              <Text numberOfLines={1} style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 2 }}>
+                {dl != null ? `Downloading ${Math.round(dl * 100)}%` : downloads.includes(song.id) ? `${sub} · On iPhone` : sub}
+              </Text>
+            </View>
           </View>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={{ color: theme.text, fontFamily: active ? font.semibold : font.medium, fontSize: 16 }}>
-              {song.title}
-              {song.explicit ? <Text style={{ color: theme.textMute, fontSize: 11 }}>  E</Text> : null}
-            </Text>
-            <Text numberOfLines={1} style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 2 }}>
-              {dl != null ? `Downloading ${Math.round(dl * 100)}%` : downloads.includes(song.id) ? `${sub} · On iPhone` : sub}
-            </Text>
-          </View>
+        </Press>
+        <View style={styles.meta}>
+          {trailing}
+          <Text style={[styles.time, { color: theme.textMute, fontFamily: font.regular }]}>{time}</Text>
         </View>
-      </Press>
-      {/* Only the trailing slot remains: favourite and repeat moved into the ⋯
-          sheet, where they belong, so the row has one clear action besides play. */}
-      <View style={styles.meta}>
-        {trailing}
-        <Text style={[styles.time, { color: theme.textMute, fontFamily: font.medium }]}>{clock(song.duration)}</Text>
       </View>
+      {/* The separator Apple Music uses: inset to the text, not the full width. */}
+      {!isLast ? (
+        <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: theme.divider, marginLeft: showArtwork && !hideArtwork ? 68 : 12 }} />
+      ) : null}
     </View>
   );
 }
@@ -384,6 +432,24 @@ export function OptionRow({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * Flat `accessibilityValue*` props, which react-native-web maps to
+ * `aria-valuemin` / `aria-valuemax` / `aria-valuenow`.
+ *
+ * They are not in React Native's own type surface (iOS reads the nested
+ * `accessibilityValue` object instead), so they are applied as a spread rather
+ * than fought through the type system. Without them the slider is exposed as
+ * "adjustable" with no current value on web, which is both an accessibility bug
+ * and the reason a seek regression could not be observed in tests.
+ */
+function ARIA_SLIDER_VALUE(now: number) {
+  return {
+    accessibilityValueMin: 0,
+    accessibilityValueMax: 100,
+    accessibilityValueNow: now,
+  } as unknown as Record<string, unknown>;
+}
+
 export function HSlider({
   value,
   onChange,
@@ -393,6 +459,7 @@ export function HSlider({
   center = false,
   step,
   big = false,
+  label,
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -407,6 +474,8 @@ export function HSlider({
   step?: number;
   /** Taller track and thumb — for the main seek bar, where the target is a thumb. */
   big?: boolean;
+  /** Accessibility label; several sliders can be on one screen (Settings). */
+  label?: string;
 }) {
   const { theme } = useTheme();
   const [w, setW] = React.useState(1);
@@ -472,8 +541,17 @@ export function HSlider({
       onResponderTerminate={end}
       accessible
       accessibilityRole="adjustable"
-      accessibilityLabel="Seek"
+      accessibilityLabel={label ?? 'Seek'}
+      /**
+       * The value must be exposed twice, in two shapes.
+       *
+       * iOS/VoiceOver reads the nested `accessibilityValue` object. react-native-web
+       * only understands the *flat* `accessibilityValueNow/Min/Max` props, so the
+       * nested object alone produced an adjustable slider with no `aria-valuenow`
+       * on web — invisible to screen readers and untestable.
+       */
       accessibilityValue={{ min: 0, max: 100, now: Math.round(shown * 100) }}
+      {...ARIA_SLIDER_VALUE(Math.round(shown * 100))}
       accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
       onAccessibilityAction={(e) => {
         const delta = step ?? 0.05;
@@ -526,16 +604,17 @@ const styles = StyleSheet.create({
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    // 12pt vertical: rows stay comfortable without letting a long title push
-    // into the trailing controls.
-    paddingVertical: 10,
-    paddingLeft: 8,
-    borderRadius: 16,
+    // 13pt vertical clears the 44pt minimum without a padded card look, and
+    // leaves a long title free to run to the trailing controls.
+    paddingVertical: 13,
+    paddingLeft: 4,
+    paddingRight: 2,
+    borderRadius: 12,
     gap: 6,
   },
   meta: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2 },
   slot: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  time: { width: 44, fontSize: 12, textAlign: 'right', fontVariant: ['tabular-nums'] },
+  time: { width: 46, fontSize: 13, textAlign: 'right', fontVariant: ['tabular-nums'] },
   thumb: { width: 52, height: 52, borderRadius: 12, overflow: 'hidden', flexShrink: 0 },
   thumbEq: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.28)' },
   heart: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },

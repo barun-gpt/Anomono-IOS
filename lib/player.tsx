@@ -15,6 +15,7 @@ import { loopIndexFor } from './audio';
 import { BUILT_IN, ONLINE_SONGS, getSong } from './catalog';
 import { presetById } from './eq';
 import { clampSeek } from './seek';
+import { createDurationResolver } from './durations';
 import { setHapticsEnabled, success } from './haptics';
 import { cancelDownload, downloadSong, removeLocalFile } from './downloads';
 import { parseTrackName, persistScannedFile, scanDirectory } from './deviceScan';
@@ -208,6 +209,8 @@ export interface PlayerApi {
   recents: string[];
   progress: number;
   duration: number;
+  /** Length to display for a song; 0 only while it is still being measured. */
+  durationFor: (song: Song) => number;
   audioError: string | null;
   flash: (msg: string) => void;
   updateSettings: (p: Partial<Settings>) => void;
@@ -219,7 +222,9 @@ export interface PlayerApi {
   seekTo: (sec: number) => void;
   skipBy: (sec: number) => void;
   toggleShuffle: () => void;
-  cycleRepeat: () => void;
+  /** Cycles shuffle → repeat-one → repeat-all → off. */
+  cyclePlayMode: () => void;
+
   setRepeatMode: (mode: RepeatMode) => void;
   toggleFavourite: (id: string) => void;
   isFav: (id: string) => boolean;
@@ -352,9 +357,75 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const folderScanRef = useRef<Record<string, FolderScan>>({});
   const shutDown = useRef(false);
   const engineRef = useRef<AudioEngine | null>(null);
+  /** Flips true once the engine can measure files, so the duration effect re-runs. */
+  const [engineReady, setEngineReady] = useState(false);
+  /**
+   * Measured track length, keyed by uri.
+   *
+   * Imported tracks arrive with `duration: 0` because a folder walk copies files
+   * rather than decoding them, so every row read `0:00` until that song had been
+   * played once and the native player reported its length. This resolves lengths
+   * in the background and records them on the track so the UI — and the next
+   * launch — show the real time.
+   */
+  const [knownDurations, setKnownDurations] = useState<Record<string, number>>({});
+  const knownDurationsRef = useRef<Record<string, number>>({});
+
+  const durationResolver = useMemo(
+    () =>
+      createDurationResolver({
+        probe: (uri) => engineRef.current?.probeDuration(uri) ?? Promise.resolve(0),
+        onResolved: (uri, seconds) => {
+          // Persist on the track itself: `imported` is saved with the library, so
+          // this survives a relaunch instead of being re-probed every time.
+          let changed = false;
+          importedRef.current = importedRef.current.map((t) => {
+            if (t.uri !== uri || t.duration > 0) return t;
+            changed = true;
+            return { ...t, duration: seconds };
+          });
+          if (changed) setImportedTracks(importedRef.current);
+          setKnownDurations((prev) => ({ ...prev, [uri]: seconds }));
+        },
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    knownDurationsRef.current = knownDurations;
+  }, [knownDurations]);
+
+  /**
+   * Give every imported track a real length.
+   *
+   * Runs on mount and whenever the library changes (new import, folder sync).
+   * Only unknown files are probed, and the resolver de-duplicates concurrent
+   * requests, so a screenful of rows costs one measurement per file.
+   */
+  useEffect(() => {
+    for (const track of importedTracks) {
+      if (track.duration > 0) durationResolver.seed(track.uri, track.duration);
+    }
+    // Nothing can be measured until the engine exists; `engineReady` re-runs this
+    // effect at that point (and unresolved files are retried, not cached as 0).
+    if (!engineReady) return;
+    for (const track of importedTracks) {
+      if (track.duration > 0) continue;
+      void durationResolver.resolve(track.uri);
+    }
+  }, [durationResolver, engineReady, importedTracks]);
 
   const playlists = useMemo(() => [...BUILT_IN, ...userPlaylists], [userPlaylists]);
-  const importedSongs = useMemo<Song[]>(() => importedTracks.map(importedToSong), [importedTracks]);
+  const importedSongs = useMemo<Song[]>(
+    () =>
+      importedTracks.map((track) => {
+        // Prefer the measured length; `importedToSong` alone would fall back to
+        // the stored 0 and the row would render 0:00.
+        const measured = knownDurations[track.uri];
+        return measured && measured > 0 ? importedToSong({ ...track, duration: measured }) : importedToSong(track);
+      }),
+    [importedTracks, knownDurations],
+  );
   /**
    * The local library is *only* what the user actually has on the device.
    * It used to be the bundled demo catalog filtered by `syncedIds`, which is
@@ -425,6 +496,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (song.id.startsWith('imp-')) return null;
     return `asset:${loopIndexFor(song)}`;
   }, []);
+
+  /**
+   * Length to render for a song. Rows call this instead of reading
+   * `song.duration` so a not-yet-measured import shows a placeholder rather than
+   * a confident, wrong `0:00`.
+   */
+  const durationFor = useCallback(
+    (song: Song): number => (song.duration > 0 ? song.duration : knownDurationsRef.current[song.fileUri ?? ''] ?? 0),
+    [],
+  );
 
   const resolveFromRefs = useCallback(
     (p: Playlist): Song[] => {
@@ -662,6 +743,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [ensureEngine, sourceForSong],
   );
 
+  /**
+   * The duration resolver needs the engine, but the engine is created lazily on
+   * first playback (it is a native object, and building one at import time slowed
+   * startup). Creating it here instead means lengths are measured as soon as the
+   * library loads rather than only after the first song is played.
+   */
+  useEffect(() => {
+    try {
+      ensureEngine();
+    } catch {
+      // No audio subsystem available (web without user gesture): rows keep the
+      // "--:--" placeholder rather than a wrong 0:00.
+    }
+    setEngineReady(!!engineRef.current);
+  }, [ensureEngine]);
+
   useEffect(() => {
     void setAudioModeAsync({
       playsInSilentMode: true,
@@ -673,6 +770,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       shutDown.current = true;
       engineRef.current?.release();
       engineRef.current = null;
+      setEngineReady(false);
       void setIsAudioActiveAsync(false).catch(() => {});
     };
   }, []);
@@ -1225,10 +1323,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [flash],
   );
 
-  const cycleRepeat = useCallback(() => {
-    const order: RepeatMode[] = ['off', 'all', 'one'];
-    applyRepeat(order[(order.indexOf(repeatRef.current) + 1) % order.length]);
-  }, [applyRepeat]);
+  /**
+   * Shuffle → repeat-one → repeat-all → off, in one control.
+   *
+   * The player had a separate Shuffle toggle plus two "repeat" buttons ("1 song"
+   * and "All") crowded above the seek bar. Four mutually-exclusive playback modes
+   * should be one cycling button, which is also how a single 44pt target stays
+   * comfortably tappable.
+   */
+  const cyclePlayMode = useCallback(() => {
+    const mode = repeatRef.current;
+    if (shuffleRef.current) {
+      // Shuffle is a *queue order*, not a flag, so leaving it has to restore the
+      // original order — `toggleShuffle` already owns that and the repeat path.
+      toggleShuffle();
+      applyRepeat('one');
+    } else if (mode === 'one') {
+      applyRepeat('all');
+    } else if (mode === 'all') {
+      applyRepeat('off');
+    } else {
+      toggleShuffle();
+    }
+  }, [applyRepeat, toggleShuffle]);
 
   const setRepeatMode = useCallback(
     (mode: RepeatMode) => {
@@ -1765,6 +1882,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     recents,
     progress,
     duration,
+    durationFor,
     audioError,
     flash,
     updateSettings,
@@ -1776,7 +1894,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     seekTo,
     skipBy,
     toggleShuffle,
-    cycleRepeat,
+    cyclePlayMode,
     setRepeatMode,
     toggleFavourite,
     isFav,

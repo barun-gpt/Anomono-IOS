@@ -153,40 +153,41 @@ export function NowPlayingScreen() {
       ) : null}
 
       <View style={{ paddingHorizontal: 22, paddingTop: 4 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
-          <View style={{ width: 44 }} />
-          <Pressable accessibilityRole="button" accessibilityLabel="Toggle remaining time" onPress={() => setRemain((v) => !v)} style={{ flex: 1 }}>
-            <Text style={{ textAlign: 'center', color: theme.text, fontFamily: font.medium, fontSize: 16, fontVariant: ['tabular-nums'] }}>
-              {remain ? '-' : ''}{clock(shown, true)}
-            </Text>
-          </Pressable>
-          <Press onPress={() => player.setRepeatMode('one')} label="Repeat one song">
-            <View style={{ alignItems: 'center', marginRight: 8 }}>
-              <Ionicons name="repeat" size={16} color={player.repeat === 'one' ? theme.accent : theme.text} />
-              <Text style={{ color: player.repeat === 'one' ? theme.accent : theme.textMute, fontFamily: font.semibold, fontSize: 9 }}>1 song</Text>
-            </View>
-          </Press>
-          <Press onPress={() => player.setRepeatMode('all')} label="Repeat all tracks">
-            <View style={{ alignItems: 'center' }}>
-              <Ionicons name="repeat" size={16} color={player.repeat === 'all' ? theme.accent : theme.text} />
-              <Text style={{ color: player.repeat === 'all' ? theme.accent : theme.textMute, fontFamily: font.semibold, fontSize: 9 }}>All</Text>
-            </View>
-          </Press>
+        {/* Time, centred. The repeat buttons that used to sit here are gone —
+            they duplicated the mode control beside the slider. */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Toggle remaining time"
+          onPress={() => setRemain((v) => !v)}
+          style={{ alignSelf: 'center', marginBottom: 2, paddingVertical: 4, paddingHorizontal: 12 }}
+        >
+          <Text style={{ textAlign: 'center', color: theme.text, fontFamily: font.medium, fontSize: 16, fontVariant: ['tabular-nums'] }}>
+            {remain ? '-' : ''}{clock(shown, true)}
+          </Text>
+        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {/*
+            One control for every playback mode: shuffle → repeat one → repeat all
+            → off. It replaces the separate Shuffle toggle in the transport row plus
+            the two repeat buttons that crowded this space.
+          */}
+          <PlayModeButton />
+          <View style={{ flex: 1 }}>
+            <HSlider
+              big
+              value={ratio}
+              onActiveChange={player.setSeeking}
+              onScrubEnd={(v) => player.seekTo(v * total)}
+              onChange={(v) => player.seekTo(v * total)}
+            />
+          </View>
         </View>
-        <HSlider
-          big
-          value={ratio}
-          onActiveChange={player.setSeeking}
-          onScrubEnd={(v) => player.seekTo(v * total)}
-          onChange={(v) => player.seekTo(v * total)}
-        />
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4, marginTop: -2 }}>
           <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 11, fontVariant: ['tabular-nums'] }}>{clock(pos)}</Text>
           <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 11, fontVariant: ['tabular-nums'] }}>{clock(total)}</Text>
         </View>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 28, paddingTop: 2, paddingBottom: 4 }}>
-        <SideIcon name="shuffle" on={player.shuffle} onPress={player.toggleShuffle} />
         <Press onPress={player.prev} label="Previous">
           <Ionicons name="play-skip-back" size={mode === 'player' ? 28 : 24} color={theme.text} />
         </Press>
@@ -231,6 +232,37 @@ export function NowPlayingScreen() {
         onLyrics={() => setMode(mode === 'lyrics' ? 'player' : 'lyrics')}
       />
     </View>
+  );
+}
+
+/**
+ * The single playback-mode control: shuffle → repeat one → repeat all → off.
+ *
+ * A 44pt target, and the label states the *current* mode rather than "shuffle",
+ * so VoiceOver announces "shuffle, on" instead of a button whose name changes
+ * meaning as you tap it.
+ */
+function PlayModeButton() {
+  const { theme } = useTheme();
+  const player = usePlayer();
+  const mode = player.shuffle ? 'shuffle' : player.repeat === 'one' ? 'one' : player.repeat === 'all' ? 'all' : 'off';
+  const on = mode !== 'off';
+  const label =
+    mode === 'shuffle' ? 'Shuffle on' : mode === 'one' ? 'Repeat one song' : mode === 'all' ? 'Repeat all songs' : 'Playback mode off';
+  return (
+    <Press onPress={player.cyclePlayMode} label={label} style={{}}>
+      <View style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+        <Ionicons
+          name={mode === 'shuffle' ? 'shuffle' : mode === 'off' ? 'repeat-outline' : 'repeat'}
+          size={21}
+          color={on ? theme.accent : theme.textMute}
+        />
+        {mode === 'one' ? (
+          // The iOS convention for "one": a small 1 over the repeat glyph.
+          <Text style={{ position: 'absolute', right: 9, top: 8, color: theme.accent, fontFamily: font.bold, fontSize: 9 }}>1</Text>
+        ) : null}
+      </View>
+    </Press>
   );
 }
 

@@ -53,7 +53,6 @@ interface ChromeApi {
   openSleep: () => void;
   openPlayback: () => void;
   openAdd: (songId: string) => void;
-  openSettings: () => void;
   openRate: () => void;
 }
 
@@ -70,7 +69,6 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
   const [themes, setThemes] = useState(false);
   const [sleep, setSleep] = useState(false);
   const [playback, setPlayback] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [rateOpen, setRateOpen] = useState(false);
   const [addId, setAddId] = useState<string | null>(null);
   const api = useMemo<ChromeApi>(
@@ -80,7 +78,6 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
       openSleep: () => setSleep(true),
       openPlayback: () => setPlayback(true),
       openAdd: (id) => setAddId(id),
-      openSettings: () => setSettingsOpen(true),
       openRate: () => setRateOpen(true),
     }),
     [],
@@ -95,10 +92,6 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
           setMenu(false);
           setThemes(true);
         }}
-        onSettings={() => {
-          setMenu(false);
-          setSettingsOpen(true);
-        }}
         onRate={() => {
           setMenu(false);
           setRateOpen(true);
@@ -107,7 +100,6 @@ export function ChromeProvider({ children }: { children: React.ReactNode }) {
       <ThemeSheet visible={themes} onClose={() => setThemes(false)} />
       <SleepSheet visible={sleep} onClose={() => setSleep(false)} />
       <PlaybackSheet visible={playback} onClose={() => setPlayback(false)} />
-      <SettingsSheet visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <RateSheet visible={rateOpen} onClose={() => setRateOpen(false)} />
       <AddSheet songId={addId} onClose={() => setAddId(null)} />
       <Toast />
@@ -120,13 +112,11 @@ function OverflowMenu({
   visible,
   onClose,
   onThemes,
-  onSettings,
   onRate,
 }: {
   visible: boolean;
   onClose: () => void;
   onThemes: () => void;
-  onSettings: () => void;
   onRate: () => void;
 }) {
   const { theme } = useTheme();
@@ -167,7 +157,7 @@ function OverflowMenu({
             detail={player.folders.length ? `${player.folders.length} folders` : undefined}
             onPress={() => go(() => nav.navigate('Sync'))}
           />
-          <MenuRow icon="settings-outline" label="Settings" onPress={onSettings} />
+          <MenuRow icon="settings-outline" label="Settings" onPress={() => go(() => nav.navigate('Settings'))} />
           <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 4 }} />
           <MenuRow icon="color-palette-outline" label="Themes" detail={theme.name} onPress={onThemes} />
           <MenuRow icon="speedometer-outline" label="Playback" detail={`${player.rate}x`} onPress={onRate} />
@@ -373,63 +363,6 @@ function PlaybackSheet({ visible, onClose }: { visible: boolean; onClose: () => 
             {timeLabel(a.at)}  {a.message}
           </Text>
         ))}
-      </ScrollView>
-    </Sheet>
-  );
-}
-
-function SettingsSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { theme } = useTheme();
-  const player = usePlayer();
-  return (
-    <Sheet visible={visible} onClose={onClose} title="Settings">
-      <ScrollView style={{ maxHeight: 560 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 24, gap: 4 }}>
-        <Toggle
-          label="Haptics"
-          detail="A small tap of feedback on every control"
-          value={player.settings.haptics}
-          onChange={(v) => player.updateSettings({ haptics: v })}
-        />
-        <Toggle
-          label="Play with screen off"
-          detail="Keeps the audio session alive in the background"
-          value={player.settings.playInBackground}
-          onChange={(v) => player.updateSettings({ playInBackground: v })}
-        />
-        <Toggle
-          label="Auto-sync on launch"
-          detail="Re-scans your granted folders every time the app opens"
-          value={player.settings.autoSync}
-          onChange={(v) => player.updateSettings({ autoSync: v })}
-        />
-        <Toggle
-          label="Auto-switch playlist"
-          detail="Keep the music going when a playlist ends"
-          value={player.settings.autoNextPlaylist}
-          onChange={(v) => player.updateSettings({ autoNextPlaylist: v })}
-        />
-        <Toggle
-          label="Crossfade"
-          detail="Blend the last two seconds of each song"
-          value={player.settings.crossfade}
-          onChange={(v) => player.updateSettings({ crossfade: v })}
-        />
-        <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 14 }} />
-        <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15 }}>Storage</Text>
-        <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 4 }}>
-          {player.importedCount} songs imported from your device
-        </Text>
-        <View style={{ flexDirection: 'row', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
-          <Pill icon="folder-open-outline" label="Import music" onPress={() => { onClose(); player.flash('Open Sync → Import from Files'); }} />
-          <Pill icon="trash-outline" label="Clear queue" onPress={() => { player.clearQueue(); }} />
-        </View>
-        <View style={{ height: 1, backgroundColor: theme.divider, marginVertical: 14 }} />
-        <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15 }}>About</Text>
-        <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 4, lineHeight: 19 }}>
-          Anomono 1.0.0 — a design-faithful music player. Your own audio is imported from the folders you grant
-          access to, copied into the app, and played back with your real file. Online Music is a separate, curated
-          catalog with bundled loops.
-        </Text>
       </ScrollView>
     </Sheet>
   );

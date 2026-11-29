@@ -3,10 +3,9 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import React, { useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { GlassSheen, GlassTabBar } from '../components/TabBar';
+import { GlassTabBar } from '../components/TabBar';
 import { MiniPlayer } from '../components/MiniPlayer';
 import { useChrome } from '../components/chrome';
-import { Image } from 'expo-image';
 import { GlassIcon } from '../components/ui';
 import { tap } from '../lib/haptics';
 import { usePlayer } from '../lib/player';
@@ -28,27 +27,28 @@ export function MainShell() {
    * iOS convention users expect, which previously did nothing at all.
    */
   const scrollTop = useRef<() => void>(null) as ScrollToTopRef;
-  const folders = player.folders.length;
+  /**
+   * Titles only. The eyebrow logo row and the "{n} songs · {n} folders" line were
+   * decoration on top of a list that already stated its own contents, and they
+   * pushed the first row further down on every tab. The one thing worth keeping is
+   * scan feedback, which appears only while a scan is actually running.
+   */
   const titles = ['Tracks', 'Library', 'Playlist'];
-  const subs = [
-    player.syncing
-      ? `Scanning ${player.scanLabel || 'folders'}…`
-      : `${player.library.length} song${player.library.length === 1 ? '' : 's'} · ${folders} folder${folders === 1 ? '' : 's'}`,
-    'Albums, artists and folders',
-    `${player.playlists.length} collections`,
-  ];
+  const scanning = player.syncing ? `Scanning ${player.scanLabel || 'folders'}…` : null;
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.bg }}>
       <View style={{ paddingTop: insets.top + 6, paddingHorizontal: 20, paddingBottom: 8 }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-          <View style={{ flex: 1, paddingRight: 8 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Image source={require('../assets/images/1795849723198_8143s4cs1.png')} style={{ width: 26, height: 26, borderRadius: 7 }} contentFit="cover" />
-              <Text style={{ color: theme.textMute, fontFamily: font.semibold, fontSize: 11, letterSpacing: 1.8 }}>ANOMONO</Text>
-            </View>
-            <Text style={{ color: theme.text, fontFamily: font.bold, fontSize: 34, letterSpacing: -1, marginTop: 2 }}>{titles[tab]}</Text>
-            <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 2 }}>{subs[tab]}</Text>
+          <View style={{ flex: 1, paddingRight: 8, minWidth: 0 }}>
+            <Text numberOfLines={1} style={{ color: theme.text, fontFamily: font.bold, fontSize: 34, letterSpacing: -1 }}>
+              {titles[tab]}
+            </Text>
+            {scanning ? (
+              <Text numberOfLines={1} style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 2 }}>
+                {scanning}
+              </Text>
+            ) : null}
           </View>
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 18 }}>
             {/*
@@ -81,7 +81,6 @@ export function MainShell() {
           setTab(i);
         }}
       />
-      <GlassSheen trigger={tab} />
     </View>
   );
 }

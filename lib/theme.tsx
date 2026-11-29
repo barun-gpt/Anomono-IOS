@@ -24,6 +24,8 @@ export interface Theme {
   accent2: string;
   glass: string;
   glassBorder: string;
+  /** Backdrop blur radius (px) for frosted surfaces; user-tunable in Settings. */
+  glassBlur: number;
   sheen: string;
   lens: string;
   divider: string;
@@ -36,6 +38,9 @@ export interface Theme {
   danger: string;
   ok: string;
 }
+
+/** Authoring default; `ThemeProvider` replaces it with the user's preference. */
+const GLASS_BLUR = 22;
 
 const light: Theme = {
   id: 'light',
@@ -51,6 +56,7 @@ const light: Theme = {
   accent2: '#C7C7CC',
   glass: 'rgba(255,255,255,0.62)',
   glassBorder: 'rgba(255,255,255,0.85)',
+  glassBlur: GLASS_BLUR,
   sheen: 'rgba(255,255,255,0.75)',
   lens: 'rgba(255,255,255,0.94)',
   divider: 'rgba(0,0,0,0.06)',
@@ -78,6 +84,7 @@ const dark: Theme = {
   accent2: '#636366',
   glass: 'rgba(28,28,30,0.55)',
   glassBorder: 'rgba(255,255,255,0.14)',
+  glassBlur: GLASS_BLUR,
   sheen: 'rgba(255,255,255,0.18)',
   lens: 'rgba(255,255,255,0.14)',
   divider: 'rgba(255,255,255,0.08)',
@@ -108,6 +115,7 @@ export const THEMES: Record<Exclude<ThemeId, 'auto'>, Theme> = {
     accent2: '#FF3D8A',
     glass: 'rgba(18,14,36,0.55)',
     glassBorder: 'rgba(214,255,60,0.38)',
+    glassBlur: GLASS_BLUR,
     sheen: 'rgba(214,255,60,0.2)',
     lens: 'rgba(214,255,60,0.16)',
     divider: 'rgba(214,255,60,0.12)',
@@ -134,6 +142,7 @@ export const THEMES: Record<Exclude<ThemeId, 'auto'>, Theme> = {
     accent2: '#FFC14D',
     glass: 'rgba(255,255,255,0.62)',
     glassBorder: 'rgba(255,90,54,0.2)',
+    glassBlur: GLASS_BLUR,
     sheen: 'rgba(255,255,255,0.8)',
     lens: '#FFFFFF',
     divider: 'rgba(255,90,54,0.1)',
@@ -160,6 +169,7 @@ export const THEMES: Record<Exclude<ThemeId, 'auto'>, Theme> = {
     accent2: '#E0A15A',
     glass: 'rgba(255,248,240,0.68)',
     glassBorder: 'rgba(196,80,26,0.18)',
+    glassBlur: GLASS_BLUR,
     sheen: 'rgba(255,255,255,0.7)',
     lens: '#FFF9F3',
     divider: 'rgba(196,80,26,0.1)',
@@ -186,6 +196,7 @@ export const THEMES: Record<Exclude<ThemeId, 'auto'>, Theme> = {
     accent2: '#B9D4E6',
     glass: 'rgba(255,255,255,0.66)',
     glassBorder: 'rgba(62,126,166,0.2)',
+    glassBlur: GLASS_BLUR,
     sheen: 'rgba(255,255,255,0.85)',
     lens: '#FFFFFF',
     divider: 'rgba(62,126,166,0.1)',
@@ -212,6 +223,7 @@ export const THEMES: Record<Exclude<ThemeId, 'auto'>, Theme> = {
     accent2: '#C4B5FD',
     glass: 'rgba(14,20,40,0.6)',
     glassBorder: 'rgba(139,164,255,0.32)',
+    glassBlur: GLASS_BLUR,
     sheen: 'rgba(139,164,255,0.2)',
     lens: 'rgba(139,164,255,0.16)',
     divider: 'rgba(139,164,255,0.12)',
@@ -238,6 +250,7 @@ export const THEMES: Record<Exclude<ThemeId, 'auto'>, Theme> = {
     accent2: '#FFB3C7',
     glass: 'rgba(255,255,255,0.66)',
     glassBorder: 'rgba(226,62,107,0.18)',
+    glassBlur: GLASS_BLUR,
     sheen: 'rgba(255,255,255,0.8)',
     lens: '#FFFFFF',
     divider: 'rgba(226,62,107,0.1)',
@@ -264,6 +277,7 @@ export const THEMES: Record<Exclude<ThemeId, 'auto'>, Theme> = {
     accent2: '#1F6B45',
     glass: 'rgba(16,28,22,0.6)',
     glassBorder: 'rgba(142,231,168,0.3)',
+    glassBlur: GLASS_BLUR,
     sheen: 'rgba(142,231,168,0.16)',
     lens: 'rgba(142,231,168,0.14)',
     divider: 'rgba(142,231,168,0.12)',
@@ -295,12 +309,87 @@ export const THEME_META: { id: ThemeId; name: string; hint: string }[] = [
 export const THEMES_LIST: ThemeId[] = THEME_META.map((m) => m.id);
 
 const KEY = 'arco.theme.v1';
+const GLASS_KEY = 'arco.glass.v1';
+
+/**
+ * User-tunable glass.
+ *
+ * The frosted surfaces were a fixed `rgba(…, 0.55)` plus a hardcoded blur, which
+ * looked flat on bright artwork and muddy on dark. These three values feed every
+ * `Glass` surface *and* the tab bar's active pill, so the whole app can be tuned
+ * from Settings instead of needing a new theme for each preference.
+ */
+export interface GlassSettings {
+  /** Opacity of the frosted fill, 0.05 (nearly clear) – 0.95 (nearly solid). */
+  opacity: number;
+  /** Backdrop blur radius in px, 0 (off) – 40. */
+  blur: number;
+  /**
+   * How strongly the accent tints the active tab pill, 0 – 1.
+   * 0 leaves just the frosted lens; 1 paints it in the theme accent.
+   */
+  tint: number;
+}
+
+export const GLASS_DEFAULTS: GlassSettings = { opacity: 0.55, blur: 22, tint: 0.14 };
 
 interface Ctx {
   theme: Theme;
   themeId: ThemeId;
   setThemeId: (id: ThemeId) => void;
+  glass: GlassSettings;
+  setGlass: (patch: Partial<GlassSettings>) => void;
+  resetGlass: () => void;
   ready: boolean;
+}
+
+/**
+ * `rgba(…)` at an arbitrary alpha.
+ *
+ * Theme colours are authored as rgba strings so they compose over artwork, which
+ * means the alpha has to be rewritten rather than multiplied — there is no colour
+ * library here and pulling one in for six characters is not worth it.
+ */
+/**
+ * Parse the colour formats the themes actually use.
+ *
+ * Themes mix `rgba(…)` (glass, dividers) with hex (accents, text) and the
+ * occasional named value. Both supported forms have to be understood by every
+ * function that blends them — an earlier version only parsed `rgba()`, so tinting
+ * a hex accent silently did nothing at all.
+ */
+export function parseColor(color: string): { r: number; g: number; b: number; a: number } | null {
+  const value = color.trim();
+  const rgba = value.match(/^rgba?\(([^)]+)\)$/i);
+  if (rgba) {
+    const [r, g, b, a] = rgba[1].split(',').map((p) => Number(p.trim()));
+    if ([r, g, b].some((n) => !Number.isFinite(n))) return null;
+    return { r, g, b, a: Number.isFinite(a) ? Math.min(1, Math.max(0, a)) : 1 };
+  }
+  const hex = value.match(/^#([0-9a-f]{3,8})$/i);
+  if (hex) {
+    const h = hex[1];
+    const expand = (c: string) => parseInt(c.length === 1 ? c + c : c, 16);
+    if (h.length === 3 || h.length === 4) {
+      return { r: expand(h[0]), g: expand(h[1]), b: expand(h[2]), a: h.length === 4 ? expand(h[3]) / 255 : 1 };
+    }
+    if (h.length === 6 || h.length === 8) {
+      return {
+        r: parseInt(h.slice(0, 2), 16),
+        g: parseInt(h.slice(2, 4), 16),
+        b: parseInt(h.slice(4, 6), 16),
+        a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1,
+      };
+    }
+  }
+  return null;
+}
+
+export function withAlpha(color: string, alpha: number) {
+  const a = Math.min(1, Math.max(0, alpha));
+  const parsed = parseColor(color);
+  if (!parsed) return color;
+  return `rgba(${parsed.r}, ${parsed.g}, ${parsed.b}, ${Number(a.toFixed(3))})`;
 }
 
 const ThemeContext = createContext<Ctx | null>(null);
@@ -308,14 +397,29 @@ const ThemeContext = createContext<Ctx | null>(null);
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const system = useColorScheme();
   const [themeId, setThemeIdState] = useState<ThemeId>('light');
+  const [glass, setGlassState] = useState<GlassSettings>(GLASS_DEFAULTS);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let live = true;
-    AsyncStorage.getItem(KEY)
-      .then((raw) => {
+    Promise.all([AsyncStorage.getItem(KEY), AsyncStorage.getItem(GLASS_KEY)])
+      .then(([raw, rawGlass]) => {
         if (!live) return;
         if (raw && (raw === 'auto' || raw in THEMES)) setThemeIdState(raw as ThemeId);
+        if (rawGlass) {
+          try {
+            const parsed = JSON.parse(rawGlass) as Partial<GlassSettings>;
+            // Clamp on read: a corrupt or hand-edited value must not produce an
+            // invisible bar or a blur that melts the GPU.
+            setGlassState({
+              opacity: clamp01(parsed.opacity ?? GLASS_DEFAULTS.opacity, 0.05, 0.95),
+              blur: Math.min(40, Math.max(0, parsed.blur ?? GLASS_DEFAULTS.blur)),
+              tint: clamp01(parsed.tint ?? GLASS_DEFAULTS.tint, 0, 1),
+            });
+          } catch {
+            // Unreadable preference: keep the defaults rather than failing to boot.
+          }
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -326,17 +430,48 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const setGlass = (patch: Partial<GlassSettings>) => {
+    setGlassState((prev) => {
+      const next: GlassSettings = {
+        opacity: clamp01(patch.opacity ?? prev.opacity, 0.05, 0.95),
+        blur: Math.min(40, Math.max(0, patch.blur ?? prev.blur)),
+        tint: clamp01(patch.tint ?? prev.tint, 0, 1),
+      };
+      AsyncStorage.setItem(GLASS_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  };
+
+  const resetGlass = () => setGlass(GLASS_DEFAULTS);
+
   const setThemeId = (id: ThemeId) => {
     setThemeIdState(id);
     AsyncStorage.setItem(KEY, id).catch(() => {});
   };
 
   const theme = useMemo(() => {
-    if (themeId === 'auto') return system === 'dark' ? THEMES.dark : THEMES.light;
-    return THEMES[themeId] ?? THEMES.light;
-  }, [themeId, system]);
+    const base =
+      themeId === 'auto' ? (system === 'dark' ? THEMES.dark : THEMES.light) : THEMES[themeId] ?? THEMES.light;
+    /**
+     * Apply the glass preferences by rewriting the theme's alpha colours rather
+     * than patching every call site. Everything that renders a frosted surface
+     * already reads `glass` / `glassBorder` / `lens`, so one derivation keeps the
+     * tab bar, sheets, pills and icon buttons in step.
+     */
+    return {
+      ...base,
+      glass: withAlpha(base.glass, glass.opacity),
+      // The active tab pill: transparent glass at tint 0, solid accent at 1.
+      lens: tintOver(base.lens, base.accent, glass.tint),
+      glassBorder: withAlpha(base.glassBorder, Math.min(1, glass.opacity + 0.25)),
+      glassBlur: glass.blur,
+    };
+  }, [themeId, system, glass]);
 
-  const value = useMemo(() => ({ theme, themeId, setThemeId, ready }), [theme, themeId, ready]);
+  const value = useMemo(
+    () => ({ theme, themeId, setThemeId, glass, setGlass, resetGlass, ready }),
+    [theme, themeId, glass, ready],
+  );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
@@ -345,4 +480,25 @@ export function useTheme() {
   const ctx = useContext(ThemeContext);
   if (!ctx) throw new Error('useTheme outside provider');
   return ctx;
+}
+
+function clamp01(v: number, min: number, max: number) {
+  return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : min;
+}
+
+/**
+ * Blend `tintColor` over `base` by `amount`.
+ *
+ * Both inputs are rgba strings and the base carries its own alpha, so the result
+ * has to combine the strengths, not just swap the colour: at tint 0.3 the pill
+ * should still be frosted, merely tinted.
+ */
+function tintOver(base: string, tintColor: string, amount: number) {
+  if (amount <= 0) return base;
+  const b = parseColor(base);
+  const t = parseColor(tintColor);
+  if (!b || !t) return base;
+  const mix = (x: number, y: number) => Math.round(x * (1 - amount) + y * amount);
+  const alpha = Math.min(1, b.a + amount * (1 - b.a) * 0.85);
+  return `rgba(${mix(b.r, t.r)}, ${mix(b.g, t.g)}, ${mix(b.b, t.b)}, ${Number(alpha.toFixed(3))})`;
 }

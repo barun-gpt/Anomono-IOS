@@ -3,6 +3,7 @@ import React from 'react';
 import { ScrollView, Switch, Text, View } from 'react-native';
 import { StackHeader } from '../components/Header';
 import { HSlider, Press, useDock } from '../components/ui';
+import { Glass } from '../components/ui';
 import { usePlayer } from '../lib/player';
 import { THEME_META, THEMES_LIST, font, useTheme } from '../lib/theme';
 import type { SortMode2 } from '../lib/types';
@@ -15,7 +16,7 @@ import type { SortMode2 } from '../lib/types';
  * stable, scrollable, labelled place — the menu is now only navigation.
  */
 export function SettingsScreen() {
-  const { theme, setThemeId, themeId } = useTheme();
+  const { theme, setThemeId, themeId, glass, setGlass, resetGlass } = useTheme();
   const player = usePlayer();
   const dock = useDock();
 
@@ -46,6 +47,66 @@ export function SettingsScreen() {
                 </Press>
               );
             })}
+          </View>
+        </Section>
+
+        <Section title="Glass">
+          {/*
+            The frosted surfaces were fixed at one opacity and one blur, which read
+            flat over bright artwork and muddy over dark. Exposing the two numbers —
+            plus how strongly the accent tints the active tab — lets the app be tuned
+            per theme and per taste instead of needing a variant theme for each.
+          */}
+          <GlassControl
+            label="Transparency"
+            detail={glass.opacity < 0.3 ? 'Nearly clear' : glass.opacity > 0.75 ? 'Nearly solid' : 'Frosted'}
+            value={glass.opacity}
+            min={0.05}
+            max={0.95}
+            onChange={(v) => setGlass({ opacity: v })}
+          />
+          <GlassControl
+            label="Blur"
+            detail={glass.blur === 0 ? 'Off' : `${Math.round(glass.blur)} px`}
+            value={glass.blur}
+            min={0}
+            max={40}
+            onChange={(v) => setGlass({ blur: v })}
+          />
+          <GlassControl
+            label="Active tab tint"
+            detail={glass.tint === 0 ? 'No tint' : `${Math.round(glass.tint * 100)}% accent`}
+            value={glass.tint}
+            min={0}
+            max={1}
+            onChange={(v) => setGlass({ tint: v })}
+          />
+
+          {/* Live preview so a setting is judged here, not after a round trip. */}
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10 }}>
+            <Glass radius={16} style={{ flex: 1, height: 56, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12 }}>
+              <View
+                style={{
+                  flex: 1,
+                  height: 34,
+                  borderRadius: 17,
+                  backgroundColor: theme.lens,
+                  borderWidth: 1,
+                  borderColor: theme.glassBorder,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 12 }}>Active tab</Text>
+              </View>
+            </Glass>
+            <Press
+              label="Reset glass to defaults"
+              onPress={resetGlass}
+              style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 }}
+            >
+              <Text style={{ color: theme.accent, fontFamily: font.medium, fontSize: 13 }}>Reset</Text>
+            </Press>
           </View>
         </Section>
 
@@ -163,6 +224,42 @@ function Section({ title, children }: { title: string; children: React.ReactNode
       <View style={{ backgroundColor: theme.card, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 6 }}>
         {children}
       </View>
+    </View>
+  );
+}
+
+/**
+ * A labelled slider row.
+ *
+ * `HSlider` is a drag surface in normalised 0–1 space, so each control scales its
+ * own range rather than teaching the slider about units.
+ */
+function GlassControl({
+  label,
+  detail,
+  value,
+  min,
+  max,
+  onChange,
+}: {
+  label: string;
+  detail: string;
+  value: number;
+  min: number;
+  max: number;
+  onChange: (v: number) => void;
+}) {
+  const { theme } = useTheme();
+  return (
+    <View style={{ paddingVertical: 4 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 4 }}>
+        <Text style={{ color: theme.text, fontFamily: font.medium, fontSize: 15 }}>{label}</Text>
+        <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12 }}>{detail}</Text>
+      </View>
+      <HSlider
+        value={(value - min) / (max - min)}
+        onChange={(v) => onChange(min + v * (max - min))}
+      />
     </View>
   );
 }

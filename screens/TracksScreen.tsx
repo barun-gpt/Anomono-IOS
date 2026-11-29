@@ -59,15 +59,13 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
     nav.navigate('NowPlaying');
   };
 
-  const current = player.current;
-
   return (
     <FlatList
       ref={listRef}
       style={{ flex: 1 }}
       data={data}
       keyExtractor={(s) => s.id}
-      contentContainerStyle={{ paddingBottom: dock.listPad, paddingHorizontal: 12 }}
+      contentContainerStyle={{ paddingBottom: dock.listPad, paddingHorizontal: 16 }}
       refreshControl={
         <RefreshControl
           refreshing={player.syncing}
@@ -76,36 +74,8 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
         />
       }
       ListHeaderComponent={
-        <View style={{ paddingBottom: 6 }}>
+        <View style={{ paddingBottom: 4 }}>
           <SelectionBar songs={data} />
-
-          {/* Now playing strip — compact, and absent until something is loaded. */}
-          {current ? (
-            <Press
-              label="Open player"
-              onPress={() => nav.navigate('NowPlaying')}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 12,
-                backgroundColor: theme.card,
-                borderRadius: 18,
-                padding: 12,
-                marginBottom: 12,
-              }}
-            >
-              <Ionicons name="pulse" size={20} color={theme.accent} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ color: theme.text, fontFamily: font.semibold, fontSize: 15 }}>
-                  {current.title}
-                </Text>
-                <Text numberOfLines={1} style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12, marginTop: 1 }}>
-                  {player.isPlaying ? 'Playing' : 'Paused'} · {current.artist}
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={theme.textMute} />
-            </Press>
-          ) : null}
 
           {/* Primary actions + the visible sort control. */}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10, paddingHorizontal: 2 }}>
@@ -121,17 +91,12 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
             />
           </View>
 
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 8, marginBottom: 2 }}>
-            <Text style={{ color: theme.text, fontFamily: font.semibold, fontSize: 16 }}>All tracks</Text>
-            <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12 }}>
-              {data.length} song{data.length === 1 ? '' : 's'}
-            </Text>
-          </View>
         </View>
       }
-      renderItem={({ item }) => (
+      renderItem={({ item, index }) => (
         <SongRow
           song={item}
+          isLast={index === data.length - 1}
           onPress={() => player.playSong(item, data, { id: 'tracks', name: 'Tracks', kind: 'tracks' })}
           trailing={
             <Press
