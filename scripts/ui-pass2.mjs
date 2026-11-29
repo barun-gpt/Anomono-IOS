@@ -258,13 +258,53 @@ check(
   settingsText.slice(-260),
 );
 check('Settings offers a reset for the glass values', !!byAria(/^Reset glass to defaults$/));
+/**
+ * The escape hatch for silence.
+ *
+ * A session deactivated by something outside the app cannot be recovered by
+ * retrying `play()` — the command is accepted and produces nothing. Every
+ * automatic recovery runs inside the same broken process, so there has to be a
+ * control that rebuilds the session outright. It used to be "force-quit the app".
+ */
+check('Settings offers a way to rebuild the audio session', !!byAria(/^Restart audio$/), 'no "Restart audio" control in Settings');
+{
+  /** Wait for a condition instead of guessing a delay. */
+  const waitForText = async (re, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (re.test(text())) return true;
+      await wait(120);
+    }
+    return false;
+  };
+  clickAria(/^Restart audio$/);
+  check(
+    'restarting audio reports back to the user',
+    await waitForText(/Audio restarted|Audio session restarted|still unavailable|could not be/i),
+    `no confirmation appeared; tail of screen: ${text().slice(-200)}`,
+  );
+}
 
-// The sliders must report their values, not just exist.
-const glassSliders = [...window.document.querySelectorAll('[role="slider"]')];
+/**
+ * Read the sliders by name, not by index.
+ *
+ * Indexing into "every slider on the screen" broke the moment the Settings sheet
+ * gained its own volume slider — the glass controls silently shifted by one and
+ * the assertions below were then dragging the wrong control. A label is stable.
+ */
+const slidersNamed = (label) =>
+  [...window.document.querySelectorAll('[role="slider"]')].filter((n) => n.getAttribute('aria-label') === label);
+const glassSliders = slidersNamed('Glass transparency');
+check(
+  'the glass sliders are individually labelled',
+  glassSliders.length === 1 && slidersNamed('Glass blur').length === 1 && slidersNamed('Active tab tint').length === 1,
+  `transparency=${glassSliders.length} blur=${slidersNamed('Glass blur').length} tint=${slidersNamed('Active tab tint').length}`,
+);
+const everyGlassSlider = [...slidersNamed('Glass transparency'), ...slidersNamed('Glass blur'), ...slidersNamed('Active tab tint')];
 check(
   'the glass sliders expose their values to assistive tech',
-  glassSliders.length >= 3 && glassSliders.every((n) => /^\d+$/.test(n.getAttribute('aria-valuenow') ?? '')),
-  glassSliders.map((n) => n.getAttribute('aria-valuenow')).join(','),
+  everyGlassSlider.length === 3 && everyGlassSlider.every((n) => /^\d+$/.test(n.getAttribute('aria-valuenow') ?? '')),
+  everyGlassSlider.map((n) => `${n.getAttribute('aria-label')}=${n.getAttribute('aria-valuenow')}`).join(','),
 );
 check(
   'transparency starts at the default 55%',
@@ -281,7 +321,7 @@ glassSliders[0].dispatchEvent(mouse('mousemove', 12));
 await wait(120);
 glassSliders[0].dispatchEvent(mouse('mouseup', 12));
 await wait(500);
-const after = [...window.document.querySelectorAll('[role="slider"]')][0].getAttribute('aria-valuenow');
+const after = slidersNamed('Glass transparency')[0]?.getAttribute('aria-valuenow');
 check('dragging the transparency slider changes the value', after !== before, `${before} → ${after}`);
 const saved = JSON.parse(window.localStorage.getItem('arco.glass.v1') ?? 'null');
 check(
@@ -317,7 +357,7 @@ const tintBefore = lensColour();
 check('the active tab pill has a colour', tintBefore !== null, 'no tinted pill found');
 
 // Push "Active tab tint" to the far right.
-const tintSlider = [...window.document.querySelectorAll('[role="slider"]')][2];
+const tintSlider = slidersNamed('Active tab tint')[0];
 tintSlider.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, clientX: 355, clientY: 5, buttons: 1, button: 0 }));
 await wait(120);
 tintSlider.dispatchEvent(new window.MouseEvent('mousemove', { bubbles: true, clientX: 355, clientY: 5, buttons: 1, button: 0 }));
@@ -328,8 +368,29 @@ await wait(500);
 // returning to the tab shell — that is when a user would see it, too.
 const backToShell = byAria(/^Back$/);
 backToShell?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-await wait(900);
-const tintAfter = lensColour();
+/**
+ * Wait for the colour to actually change, rather than guessing a delay.
+ *
+ * Three asynchronous hops stand between the finger and the pill: the drag
+ * commits a value, the theme provider re-derives `lens`, and the pushed Settings
+ * screen has to finish its exit transition for the tab bar to be read again. A
+ * fixed wait made this flaky; polling for the outcome does not.
+ */
+const waitForLensChange = async (from, timeoutMs = 6000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const now = lensColour();
+    if (now !== null && now !== from) return now;
+    await wait(150);
+  }
+  return lensColour();
+};
+const tintAfter = await waitForLensChange(tintBefore);
+{
+  const nodes = [...window.document.querySelectorAll('div')].filter((n) =>
+    /background-color: rgba\(249, 249, 249/.test(n.getAttribute('style') ?? ''),
+  );
+}
 check(
   'changing the tint changes the active tab colour',
   tintAfter !== null && tintAfter !== tintBefore,

@@ -81,9 +81,12 @@ writeFileSync(
   }
 }
 export const created = [];
-export const createAudioPlayer = () => {
+export const createdWithOptions = [];
+export const createAudioPlayer = (_source, options = {}) => {
   const player = new FakePlayer();
+  player.keepAudioSessionActive = options.keepAudioSessionActive ?? false;
   created.push(player);
+  createdWithOptions.push({ player, options });
   return player;
 };
 export const setAudioModeAsync = async () => {};
@@ -101,6 +104,7 @@ writeFileSync(
 const { AudioEngine } = await import(`file://${join(dir, 'audioEngine.mjs')}`);
 const expoAudio = await import(`file://${join(dir, 'expo-audio.mjs')}`);
 const created = expoAudio.created;
+const createdWithOptions = expoAudio.createdWithOptions;
 
 const results = [];
 const check = (label, passed, detail) => {
@@ -221,6 +225,117 @@ const makeEngine = () => {
     'the watchdog never touches the bundled demo loops',
     player.playCalls === atLoad,
     `the loop player was re-issued ${player.playCalls - atLoad} time(s)`,
+  );
+  engine.release();
+}
+
+// ------------- no player may ever deactivate the shared audio session
+//
+// This is the "music is playing but there is no sound" bug.
+//
+// expo-audio's native `pause()` ends with
+//
+//     player.ref.pause()
+//     if !player.keepAudioSessionActive { deactivateSession() }
+//
+// and `deactivateSession()` is asynchronous: it sleeps 100 ms, then checks
+// whether any player is playing and, if not, deactivates the one shared
+// AVAudioSession. The duration probe paused itself right after measuring, so
+// its delayed check could land while the user's track was still buffering —
+// `timeControlStatus` is `.waitingToPlay`, not `.playing` — and tear the session
+// down underneath live playback. The file keeps advancing; nothing is audible.
+//
+// Every player this engine creates must therefore keep the session alive.
+{
+  created.length = 0;
+  createdWithOptions.length = 0;
+  const { engine } = makeEngine();
+
+  // 1. The main playback player.
+  engine.load('file:///docs/imports/session.mp3', false, 200);
+
+  // 2. The probe player, created by asking for a duration.
+  await engine.probeDuration('file:///docs/imports/other.mp3');
+
+  check(
+    'the engine creates a player for the track and one for probing',
+    createdWithOptions.length >= 2,
+    `created ${createdWithOptions.length} player(s)`,
+  );
+  const leakers = createdWithOptions.filter((entry) => entry.options?.keepAudioSessionActive !== true);
+  check(
+    'no player can deactivate the shared audio session on pause',
+    leakers.length === 0,
+    `${leakers.length} player(s) were created without keepAudioSessionActive — ` +
+      'a pause on any of them tears down the session under playback',
+  );
+  const probe = createdWithOptions[createdWithOptions.length - 1];
+  check(
+    'the duration probe specifically keeps the session alive',
+    probe.options?.keepAudioSessionActive === true,
+    `probe options: ${JSON.stringify(probe.options)}`,
+  );
+  engine.release();
+}
+
+// ------------------ a probe never pauses while the track is sounding
+{
+  created.length = 0;
+  createdWithOptions.length = 0;
+  const { engine } = makeEngine();
+  engine.load('file:///docs/imports/live.mp3', false, 200);
+  const main = created[created.length - 1];
+  main.deaf = false;
+  main.advancing = true;
+  main.duration = 200;
+  main.currentTime = 3;
+  engine.play();
+
+  // Measure a different file while the first one is "playing".
+  await engine.probeDuration('file:///docs/imports/other2.mp3', 400);
+  const probe = created[created.length - 1];
+  check(
+    'measuring a file does not pause the probe while music is playing',
+    probe.pauseCalls === 0,
+    `the probe was paused ${probe.pauseCalls} time(s) underneath live playback`,
+  );
+  engine.release();
+}
+
+// --------------------------- a stalled player asks for the session back
+{
+  created.length = 0;
+  createdWithOptions.length = 0;
+  const asks = [];
+  const events = { progress: 0, ended: 0 };
+  const engine = new AudioEngine({
+    onProgress: () => {
+      events.progress += 1;
+    },
+    onEnded: () => {
+      events.ended += 1;
+    },
+    onStatus: () => {},
+    onNeedsActivation: (reason) => asks.push(reason),
+  });
+  engine.load('file:///docs/imports/stalled.mp3', false, 200);
+  const player = created[created.length - 1];
+  player.deaf = true;
+  engine.play();
+
+  check('a stall is not reported before it is a stall', asks.length === 0, `asked ${asks.length} time(s) immediately`);
+
+  // Long enough for the retry budget to pass the "needs activation" threshold.
+  await wait(7000);
+  check(
+    'a player that will not advance asks the owner to re-activate the session',
+    asks.length >= 1,
+    'the engine retried play() but never asked for the session to be rebuilt',
+  );
+  check(
+    'the re-activation request is bounded, like the retries',
+    asks.length <= 4,
+    `asked ${asks.length} times — the recovery is not bounded`,
   );
   engine.release();
 }

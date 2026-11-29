@@ -453,6 +453,49 @@ Every file and line was reviewed. The following were real defects:
     file is measured, so `1 - 4` clamped to 0 and it previewed the opening instead
     of the ending.
 
+83. **"Music is playing but there is no sound" — every track, from build 24.**
+    The real cause was not the session configuration. expo-audio's native
+    `pause()` ends with:
+
+    ```swift
+    player.ref.pause()
+    if !player.keepAudioSessionActive { deactivateSession() }
+    ```
+
+    and `deactivateSession()` is **asynchronous** — it sleeps 100 ms, then checks
+    whether any player is playing and, if not, deactivates the single shared
+    `AVAudioSession`. The duration probe (which measures the length of every
+    unmeasured import on launch) finished by calling `pause()`, and it was created
+    without `keepAudioSessionActive`. Its delayed check landed one tick after the
+    user tapped play, while the real player was still in its buffering window —
+    `timeControlStatus` is `.waitingToPlay`, not `.playing` — so it saw "nothing is
+    playing" and tore the session down underneath a track that was already
+    running. The file kept advancing and the UI kept ticking; the mute switch then
+    gated a `.playback` session that had been deactivated. Hence: always silent,
+    on every track, while everything looked fine.
+
+    The probe now keeps the session alive, and it is not paused at all while
+    music is sounding. Every player the engine creates is checked by a test that
+    fails if any of them could deactivate the session.
+84. **A stalled player could not recover the session.** Re-issuing `play()` is
+    useless when the session itself is dead — the command is accepted and
+    produces nothing. The engine now asks its owner to re-activate after a
+    refused attempt, the session re-applies the mode on *every* retry (not just
+    the first, which retried a request already known to be invalid), and
+    `setActive` has a per-attempt ceiling so a system that never calls back can
+    no longer block playback forever.
+85. **Activation was fire-and-forget.** `toggle()` and `goIndex()` started the
+    session and called `play()` in the same tick, so the very thing the session
+    work was meant to prevent could still happen: play issued into a session that
+    had not finished activating. Play now follows activation, bounded, and a
+    failure is shown instead of swallowed. Concurrent taps share one activation
+    rather than queueing a fresh `setActive` each.
+86. **Silence had no cure inside the app.** The only fix was to force-quit. The
+    audio error is now tappable to rebuild the session, and Settings → Playback →
+    **Restart audio** does the same thing without losing the queue. Every exit
+    from that action says something — the first version returned silently on an
+    idle queue, which reads exactly like a failure.
+
 ## Features added
 
 - **Real playback engine** (play/pause/seek/±15 s/speed/volume) with
@@ -487,9 +530,9 @@ Every file and line was reviewed. The following were real defects:
   `scripts/seek-sort-library.mjs`, `scripts/ui-pass2.mjs`).
 - **Unit tests for the parts a DOM cannot exercise**: tag parsing and the
   import-naming resolver (`scripts/test-tags.mjs`, 57 checks), the audio-session
-  state machine (`scripts/test-audio-session.mjs`, 21), seek clamping, duration
+  state machine (`scripts/test-audio-session.mjs`, 30), seek clamping, duration
   resolution, colour parsing, and the engine's play-retry watchdog
-  (`scripts/test-engine-retry.mjs`, 13 — the real `AudioEngine` against a stubbed
+  (`scripts/test-engine-retry.mjs`, 20 — the real `AudioEngine` against a stubbed
   `expo-audio`).
 - **What the tests still cannot tell you.** jsdom has no audio device, no layout
   engine and no gesture recogniser. The suites prove the bundle boots, that the

@@ -283,6 +283,10 @@ export interface PlayerApi {
   setRate: (r: number) => void;
   setScreenOff: (v: boolean) => void;
   setOutput: (id: OutputId) => void;
+  /** Nuke and rebuild the audio session; the escape hatch for stuck silence. */
+  restartAudio: () => Promise<void>;
+  /** Clear the surfaced audio error. */
+  dismissAudioError: () => void;
   setEq: (preset: string, gains: number[]) => void;
   download: (song: Song) => void;
   removeDownload: (id: string) => void;
@@ -434,11 +438,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         activate: () => setIsAudioActiveAsync(true),
         deactivate: () => setIsAudioActiveAsync(false),
         onError: (stage, error) => {
-          // Surfaced rather than swallowed: a silent failure here is exactly the
-          // "no sound at all" report.
-          if (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            if (stage.startsWith('activate:final')) setAudioError(`Audio session: ${message}`);
+          /**
+           * Every failure is surfaced, not just the last one.
+           *
+           * A silent failure here is precisely the "no sound at all" report —
+           * the user has no way to tell a broken session from a quiet track.
+           * `recover:*` entries carry no error and are informational only.
+           */
+          if (!error) return;
+          const message = error instanceof Error ? error.message : String(error);
+          if (stage.startsWith('activate') || stage === 'applyMode') {
+            setAudioError(`Audio session: ${message}`);
           }
         },
       });
@@ -660,6 +670,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (autoplay) {
         void getSession()
           .prepareForPlayback()
+          .then((ok) => {
+            if (!ok) setAudioError('Audio session: could not activate — check the ringer switch and try again');
+          })
           .catch(() => undefined);
       }
       notify();
@@ -684,6 +697,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setPlayerSource(i);
       void getSession()
         .prepareForPlayback()
+        .then((ok) => {
+          if (!ok) setAudioError('Audio session: could not activate — check the ringer switch and try again');
+        })
         .catch(() => undefined);
       notify();
       remember(q[i].id);
@@ -821,6 +837,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         playingRef.current = playing;
         setIsPlaying(playing);
         if (playing) {
+          void getSession().prepareForPlayback().catch(() => undefined);
           engineRef.current?.play();
           mark('Resumed from lock screen');
         } else {
@@ -828,10 +845,27 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           mark('Paused from lock screen');
         }
       },
+      /**
+       * The player is refusing to advance: re-activate the session.
+       *
+       * Re-issuing `play()` cannot recover a session that another player
+       * deactivated — the command is accepted and silently produces no audio.
+       * A forced recovery re-applies the mode and re-activates, which is the
+       * only thing that brings sound back without a relaunch.
+       */
+      onNeedsActivation: (reason) => {
+        if (shutDown.current) return;
+        const session = getSession();
+        session.markInterrupted();
+        void session.recover(reason).then((ok) => {
+          if (!ok) setAudioError('Audio session: playback stalled and could not be recovered');
+          else if (playingRef.current) engineRef.current?.play();
+        }).catch(() => undefined);
+      },
     });
     engineRef.current = engine;
     return engine;
-  }, [mark, notify]);
+  }, [getSession, mark, notify]);
 
   const setPlayerSource = useCallback(
     (i: number, autoplay = playingRef.current) => {
@@ -1459,15 +1493,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     setIsPlaying(nextPlaying);
     if (nextPlaying) {
       /**
-       * Activate the session *before* asking for sound. If activation fails the
-       * player still tries to play (a stale session may work), and any failure is
-       * surfaced via `audioError` instead of leaving the user with silence and a
-       * "playing" label.
+       * Activate the session *before* asking for sound — and let it finish.
+       *
+       * Play is issued once activation settles, not before it starts. Firing
+       * `play()` into a session that is still activating is the race that
+       * produced a track labelled "playing" with no audible output: AVFoundation
+       * accepts the command, then streams into a session the mute switch gates.
+       * The wait is bounded inside the session (each attempt has a ceiling), so
+       * this cannot hang; on failure the play still goes ahead — a stale session
+       * often works — and the error is shown rather than swallowed.
        */
       void getSession()
         .prepareForPlayback()
-        .catch(() => undefined);
-      engine.play();
+        .then((ok) => {
+          if (!ok) setAudioError('Audio session: could not activate — check the ringer switch and try again');
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          // The user may have paused again while we were waiting.
+          if (playingRef.current) engine.play();
+        });
       const song = queueRef.current[indexRef.current];
       if (song && positionRef.current < 0.4) remember(song.id);
       syncNowPlaying();
@@ -1667,6 +1712,60 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const setOutput = useCallback((id: OutputId) => {
     setOutputState(id);
   }, []);
+
+  /**
+   * Rebuild the audio session from scratch.
+   *
+   * Every automatic recovery path lives inside a process that may itself be in
+   * a bad state — a session deactivated by another player, a route stuck on an
+   * earpiece, an interruption the system never closed. This is the manual
+   * override: deactivate, throw the native players away, rebuild them, apply the
+   * mode and re-activate. It is what a kill-and-relaunch does, without the
+   * relaunch.
+   */
+  const restartAudio = useCallback(async () => {
+    const wasPlaying = playingRef.current;
+    try {
+      setAudioError(null);
+      const session = getSession();
+      await session.shutdown();
+      engineRef.current?.release();
+      engineRef.current = null;
+      setEngineReady(false);
+      const engine = ensureEngine();
+      /**
+       * Every exit says something.
+       *
+       * The first version returned silently when the queue was empty or a file
+       * was missing, so a user tapping "Restart audio" on an idle app got no
+       * confirmation at all and could only assume it had failed. The session is
+       * rebuilt in those cases too — it is the *session* being fixed, not the
+       * current track — so the message states exactly that.
+       */
+      const song = queueRef.current[indexRef.current];
+      const src = sourceForSong(song);
+      if (src) {
+        engine.setVolume(volumeRef.current);
+        engine.setRate(rateRef.current);
+        engine.load(src, false, song?.duration ?? 0);
+      }
+      const ok = await session.prepareForPlayback();
+      if (!ok) {
+        setAudioError('Audio session: still unavailable — try restarting the app');
+        return;
+      }
+      if (src && wasPlaying) {
+        playingRef.current = true;
+        setIsPlaying(true);
+        engine.play();
+      }
+      flash(src ? 'Audio restarted' : 'Audio session restarted');
+    } catch (error) {
+      setAudioError(`Audio session: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }, [ensureEngine, flash, getSession, sourceForSong]);
+
+  const dismissAudioError = useCallback(() => setAudioError(null), []);
 
   const setEq = useCallback((preset: string, gains: number[]) => {
     setEqPreset(preset);
@@ -2169,6 +2268,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     duration,
     durationFor,
     audioError,
+    restartAudio,
+    dismissAudioError,
     flash,
     updateSettings,
     playSong,

@@ -75,7 +75,26 @@ export function NowPlayingScreen() {
             ) : player.eqPreset !== 'flat' ? (
               <Text style={{ textAlign: 'center', color: theme.textMute, marginTop: 6, fontSize: 12 }}>EQ · {player.eqPreset}</Text>
             ) : player.audioError ? (
-              <Text style={{ textAlign: 'center', color: theme.danger, marginTop: 6, fontSize: 12 }} numberOfLines={2}>{player.audioError}</Text>
+              /**
+               * An error the user can act on.
+               *
+               * Previously this line just *reported* silence — it named the
+               * problem and left the user stuck with it. Tapping it now rebuilds
+               * the session, which is the only in-app way back from a session
+               * that something else tore down.
+               */
+              <Press
+                onPress={() => {
+                  void player.restartAudio();
+                }}
+                label="Restart audio session"
+                style={{ marginTop: 6, paddingHorizontal: 16 }}
+              >
+                <Text style={{ textAlign: 'center', color: theme.danger, fontSize: 12 }} numberOfLines={2}>
+                  {player.audioError}
+                </Text>
+                <Text style={{ textAlign: 'center', color: theme.accent, fontSize: 12, marginTop: 2 }}>Tap to restart audio</Text>
+              </Press>
             ) : null}
             <View style={{ flex: 1 }} />
           </View>
