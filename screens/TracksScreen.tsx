@@ -45,7 +45,15 @@ export function TracksScreen({ scrollTop }: { scrollTop?: ScrollToTopRef }) {
     const list = [...player.library];
     if (sort === 'title') list.sort((a, b) => a.title.localeCompare(b.title));
     else if (sort === 'artist') list.sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
-    else if (sort === 'album') list.sort((a, b) => a.album.localeCompare(b.album) || a.title.localeCompare(b.title));
+    // Within an album, track numbers decide the order — sorting by title instead
+    // scrambles every record into alphabetical order.
+    else if (sort === 'album')
+      list.sort(
+        (a, b) =>
+          a.album.localeCompare(b.album) ||
+          (a.track ?? Number.MAX_SAFE_INTEGER) - (b.track ?? Number.MAX_SAFE_INTEGER) ||
+          a.title.localeCompare(b.title),
+      );
     else list.sort((a, b) => a.title.localeCompare(b.title));
     return list;
   }, [player.library, sort]);

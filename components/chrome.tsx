@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { createNavigationContainerRef } from '@react-navigation/native';
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -12,7 +12,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { runOnJS, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { OUTPUTS, playlistArt } from '../lib/catalog';
 import { clock, timeLabel } from '../lib/format';
@@ -436,16 +437,102 @@ function AddSheet({ songId, onClose }: { songId: string | null; onClose: () => v
   );
 }
 
+/**
+ * In-app toast.
+ *
+ * Previously it was `pointerEvents="none"` with a fixed 2.4s life, so a message
+ * like "Scanning your folders" could not be dismissed — it just sat over the UI.
+ * It now behaves like an iOS banner: swipe up to flick it away, tap to dismiss,
+ * and the auto-hide timer pauses while a finger is on it.
+ */
 function Toast() {
-  const { notice } = usePlayer();
+  const { notice, dismissNotice, holdNotice } = usePlayer();
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const translateY = useSharedValue(0);
+  const opacity = useSharedValue(0);
+
+  useEffect(() => {
+    if (notice) {
+      // A message arriving while an exit is in flight cancels that exit, so the
+      // new text is never wiped by the old one's timer.
+      if (exit.current) {
+        clearTimeout(exit.current);
+        exit.current = null;
+      }
+      translateY.value = 0;
+      opacity.value = withTiming(1, { duration: 160 });
+    }
+  }, [notice, opacity, translateY]);
+
+  /**
+   * The timer that clears the message after the exit animation.
+   *
+   * It must be cancelled if a *new* message arrives in between: dismissing is
+   * unconditional, so a flick that lands at the same moment as "Now playing …"
+   * would otherwise swallow the message the user never got to read. There is
+   * only ever one toast, so one pending timer is all that can exist.
+   */
+  const exit = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (exit.current) clearTimeout(exit.current);
+    },
+    [],
+  );
+  const hide = () => {
+    // Animate out first, then clear, so the banner does not vanish mid-flick.
+    opacity.value = withTiming(0, { duration: 140 });
+    translateY.value = withTiming(-40, { duration: 140 });
+    if (exit.current) clearTimeout(exit.current);
+    exit.current = setTimeout(() => {
+      exit.current = null;
+      dismissNotice();
+    }, 150);
+  };
+
+  /**
+   * Swipe up to dismiss. `activeOffsetY([-8, 8])` leaves short taps alone, so the
+   * tap-to-dismiss below still works.
+   */
+  const swipe = Gesture.Pan()
+    .activeOffsetY([-8, 8])
+    .failOffsetX([-20, 20])
+    // Hold the auto-hide timer while the banner is being handled.
+    .onBegin(() => runOnJS(holdNotice)(true))
+    .onFinalize(() => runOnJS(holdNotice)(false))
+    .onUpdate((event) => {
+      // Only upward movement moves the banner; pulling down holds it in place.
+      translateY.value = Math.min(0, event.translationY);
+    })
+    .onEnd((event) => {
+      if (event.translationY < -24 || event.velocityY < -450) {
+        runOnJS(hide)();
+      } else {
+        translateY.value = withTiming(0, { duration: 120 });
+      }
+    });
+
+  const style = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: translateY.value }],
+  }));
+
   if (!notice) return null;
   return (
-    <View pointerEvents="none" style={{ position: 'absolute', top: insets.top + 10, left: 18, right: 18, zIndex: 90 }}>
-      <Glass radius={16} intensity={60} float style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
-        <Text style={{ color: theme.text, fontFamily: font.medium, fontSize: 14 }}>{notice}</Text>
-      </Glass>
+    <View pointerEvents="box-none" style={{ position: 'absolute', top: insets.top + 10, left: 18, right: 18, zIndex: 90 }}>
+      <GestureDetector gesture={swipe}>
+        <Animated.View style={style}>
+          <Press onPress={hide} label={`Dismiss notification: ${notice}`}>
+            <Glass radius={16} intensity={60} float style={{ paddingHorizontal: 14, paddingVertical: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Text style={{ flex: 1, color: theme.text, fontFamily: font.medium, fontSize: 14 }}>{notice}</Text>
+                <Ionicons name="chevron-up" size={14} color={theme.textMute} />
+              </View>
+            </Glass>
+          </Press>
+        </Animated.View>
+      </GestureDetector>
     </View>
   );
 }

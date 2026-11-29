@@ -53,6 +53,15 @@ jobs:
       - name: Colour helper test
         run: node scripts/test-colour.mjs
 
+      - name: Track tag + filename parsing test
+        run: node scripts/test-tags.mjs
+
+      - name: Audio session lifecycle test
+        run: node scripts/test-audio-session.mjs
+
+      - name: Audio engine play-retry test
+        run: node scripts/test-engine-retry.mjs
+
       - name: Second-pass UI test
         run: node scripts/ui-pass2.mjs
 

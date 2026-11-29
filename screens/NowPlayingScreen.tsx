@@ -165,29 +165,30 @@ export function NowPlayingScreen() {
             {remain ? '-' : ''}{clock(shown, true)}
           </Text>
         </Pressable>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          {/*
-            One control for every playback mode: shuffle → repeat one → repeat all
-            → off. It replaces the separate Shuffle toggle in the transport row plus
-            the two repeat buttons that crowded this space.
-          */}
-          <PlayModeButton />
-          <View style={{ flex: 1 }}>
-            <HSlider
-              big
-              value={ratio}
-              onActiveChange={player.setSeeking}
-              onScrubEnd={(v) => player.seekTo(v * total)}
-              onChange={(v) => player.seekTo(v * total)}
-            />
-          </View>
-        </View>
+        {/*
+          The seek bar keeps the full width. The playback-mode button used to sit
+          here, crowding the scrub target; it now mirrors the queue button on the
+          opposite side of the transport row.
+        */}
+        <HSlider
+          big
+          value={ratio}
+          onActiveChange={player.setSeeking}
+          onScrubEnd={(v) => player.seekTo(v * total)}
+          onChange={(v) => player.seekTo(v * total)}
+        />
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 4, marginTop: -2 }}>
           <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 11, fontVariant: ['tabular-nums'] }}>{clock(pos)}</Text>
           <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 11, fontVariant: ['tabular-nums'] }}>{clock(total)}</Text>
         </View>
       </View>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 28, paddingTop: 2, paddingBottom: 4 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 2, paddingBottom: 4 }}>
+        {/*
+          Mode control on the far left, the queue button on the far right: the two
+          "how does this play" controls sit at the ends of the transport row, with
+          previous / ±15s / play / next between them.
+        */}
+        <PlayModeButton />
         <Press onPress={player.prev} label="Previous">
           <Ionicons name="play-skip-back" size={mode === 'player' ? 28 : 24} color={theme.text} />
         </Press>
@@ -219,7 +220,7 @@ export function NowPlayingScreen() {
         <Press onPress={player.next} label="Next">
           <Ionicons name="play-skip-forward" size={mode === 'player' ? 28 : 24} color={theme.text} />
         </Press>
-        <SideIcon name="list" on={mode === 'queue'} onPress={() => setMode(mode === 'queue' ? 'player' : 'queue')} />
+        <QueueButton active={mode === 'queue'} onPress={() => setMode(mode === 'queue' ? 'player' : 'queue')} />
       </View>
 
       <View style={{ paddingBottom: Math.max(insets.bottom, 14) }} />
@@ -266,13 +267,19 @@ function PlayModeButton() {
   );
 }
 
-function SideIcon({ name, on, onPress }: { name: 'shuffle' | 'list'; on: boolean; onPress: () => void }) {
+/**
+ * The queue toggle, mirroring `PlayModeButton` at the other end of the row.
+ *
+ * Both are 44×44 with the same baseline, so the transport row reads as a single
+ * band rather than a set of differently-sized controls.
+ */
+function QueueButton({ active, onPress }: { active: boolean; onPress: () => void }) {
   const { theme } = useTheme();
   return (
-    <Press onPress={onPress} label={name}>
-      <View style={{ width: 44, alignItems: 'center' }}>
-        <Ionicons name={name} size={20} color={on ? theme.accent : theme.text} />
-        <View style={{ width: 4, height: 4, borderRadius: 2, marginTop: 5, backgroundColor: on ? theme.accent : 'transparent' }} />
+    <Press onPress={onPress} label="Queue" style={{}}>
+      <View style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+        <Ionicons name="list" size={21} color={active ? theme.accent : theme.textMute} />
+        <View style={{ position: 'absolute', bottom: 7, width: 4, height: 4, borderRadius: 2, backgroundColor: active ? theme.accent : 'transparent' }} />
       </View>
     </Press>
   );

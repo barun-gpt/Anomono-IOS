@@ -1,5 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
+export { parseTrackName } from './filename';
+
 /**
  * Device music scanning.
  *
@@ -34,21 +36,6 @@ export function isAudioFile(name: string) {
   const dot = name.lastIndexOf('.');
   if (dot < 0) return false;
   return AUDIO_EXTENSIONS.includes(name.slice(dot + 1).toLowerCase());
-}
-
-/** Strip the extension and the usual `Artist - Title` / `01 Title` noise. */
-export function parseTrackName(name: string) {
-  const rawTitle = name
-    .replace(/\.[a-z0-9]+$/i, '')
-    .replace(/[_]+/g, ' ')
-    // leading track numbers: "01 ", "01. ", "01 - "
-    .replace(/^\s*\d{1,3}[\s.\-]+/, '')
-    .trim();
-  const guessed = rawTitle.split(' - ');
-  if (guessed.length > 1) {
-    return { artist: guessed[0].trim(), title: guessed.slice(1).join(' - ').trim() };
-  }
-  return { artist: 'Unknown Artist', title: rawTitle };
 }
 
 export interface ScannedFile {

@@ -371,6 +371,88 @@ Every file and line was reviewed. The following were real defects:
     flat `accessibilityValueNow/Min/Max` props, so it is exposed as an adjustable
     control with a position.
 
+69. **Playback did not resume where the user left off.** The saved position was
+    being written to storage every few seconds but then *deliberately* reset to
+    `0` on hydrate, to avoid restoring a stale value. Relaunching therefore always
+    restarted the track from the top. The position is now restored (clamped
+    against the known length) and seeked once the file's duration is known,
+    because a seek issued before the native player has loaded is silently
+    dropped — which is why a naive fix looked like it worked and then didn't.
+    The position is also saved when the app leaves the foreground: the periodic
+    save ran every 5 s, so pausing and closing straight away could lose the
+    position entirely.
+70. **"Sometimes there is no sound."** The audio session was configured once at
+    startup and never touched again. Nothing re-activated it before `play()`,
+    nothing recovered from an interruption or a return to the foreground, and a
+    `setAudioModeAsync` racing the first tap could leave the player attached to a
+    dead session. Sessions are now a small state machine
+    (`lib/audioSession.ts`): mode is applied *before* activation, activation is
+    retried with backoff, commands are serialised so `/play → pause → play/`
+    cannot interleave, and failures surface as an error instead of silence. A
+    watchdog in the engine (`play()` is fire-and-forget and its failure was
+    swallowed) now notices when a "playing" real file is not advancing and
+    re-issues the command, bounded to three attempts.
+71. **The back-swipe did not work everywhere.** The swipe worked only from a
+    narrow strip at the left edge, the Now Playing screen had no dismiss gesture
+    at all (it was a `fullScreenModal`, which disables it), and there was no way
+    back to a previous *tab*. Now every pushed screen swipes from anywhere on the
+    card, the player is a modal that dismisses downward, and MainShell keeps a tab
+    history so a swipe-right returns to the tab the user came from (with the
+    Android back button matching).
+72. **The play-mode button crowded the scrub target.** The cycle button sat to the
+    left of the seek bar, shrinking the one control users hit most precisely. It
+    now mirrors the queue button at the opposite end of the transport row, and the
+    seek bar spans the full width.
+73. **In-app messages could not be dismissed.** The toast was
+    `pointerEvents="none"` with a fixed lifetime, so a banner could sit over the
+    UI and be ignored until it expired. It now behaves like an iOS notification:
+    swipe up (or tap) to dismiss, the auto-hide timer pauses while a finger is on
+    it, and a message arriving during an exit is not swallowed by the old timer.
+74. **Rows showed a custom or file name instead of the song.** The filename was
+    being used as the title, and both import paths had their own copy of the
+    naming logic — so the same file was named one way when picked individually and
+    another when its folder was synced. Embedded metadata is now read from the
+    file header (ID3v2, ID3v1, Vorbis/FLAC, MP4 atoms — `lib/tags.ts`), and one
+    resolver (`lib/metadata.ts`) decides title, artist, album and year:
+    tags → filename → folder → "Unknown Artist". The song name is the primary line
+    at 17 pt with artist/album beneath at 13 pt, per Apple Music.
+75. **The album view listed songs alphabetically.** A record's tracks were sorted
+    by title, scrambling them; all songs also claimed a release year of "the year
+    you imported them". Track numbers from tags now order albums, and the year is
+    the song's own (0 when the file states none).
+76. **A corrupt saved library could brick the app.** The persisted blob is
+    rewritten every few seconds, so a kill mid-write leaves a partial object.
+    Stored imports are now rebuilt field by field (a missing title becomes
+    "Untitled", a non-numeric duration becomes 0), unidentifiable entries are
+    dropped, and the boot splash gained a deadline — previously a hydration that
+    never settled left the user on a logo with no way past it.
+77. **An `.mp3` with no name crashed the parser.** A filename made only of
+    punctuation produced an empty part list, and `clean(undefined)` threw. Every
+    exit from the parser now guarantees a non-empty title and artist.
+78. **Skipping past the end of a track showed a time that did not exist.** ±15 s
+    added the delta to the stored position unconditionally, while the engine
+    clamped its own seek at the file's length — so "+15" in the last few seconds
+    displayed a position past the end, and the two positions then drifted further
+    apart with every press. The engine now places the playhead first and the
+    stored position copies what it actually did.
+79. **The finished track's bar sat near the start.** When playback ended the
+    readout was pinned at the *stored* duration, which for an imported file is a
+    placeholder that only becomes real once the engine measures it. It now parks
+    at the measured length.
+80. **Skipping between tracks kept the previous track's length.** The engine only
+    reports a duration a tick or two after loading, and nothing cleared the old
+    value — so skipping from a long song to a short one showed the short one as
+    nearly as long as the last, with a bar that barely moved. Loading a new
+    source now clears it, and the screen falls back while it is unknown.
+81. **A file that could not be read for tags could not be imported at all.**
+    `readTags` tolerated a corrupt header but a throwing read still propagated out
+    of the import, discarding a file that might play perfectly. The resolver now
+    treats a failed read as "no tags" and names the track from its filename.
+82. **The playlist handoff preview seeked to the wrong place.** It aimed for
+    "four seconds before the end" of a duration that is a placeholder until the
+    file is measured, so `1 - 4` clamped to 0 and it previewed the opening instead
+    of the ending.
+
 ## Features added
 
 - **Real playback engine** (play/pause/seek/±15 s/speed/volume) with
@@ -401,7 +483,20 @@ Every file and line was reviewed. The following were real defects:
 - **CI**: `.github/workflows/ios-build.yml` (typecheck, JS bundle, simulator
   build artefact, unsigned `.ipa` artefact), plus `npm run check` locally.
 - **Boot + interaction tests** that run the real bundle in jsdom
-  (`scripts/smoke-test.mjs`, `scripts/e2e-web.mjs`) — these caught bugs 1 and 2.
+  (`scripts/smoke-test.mjs`, `scripts/e2e-web.mjs`, `scripts/e2e-imported.mjs`,
+  `scripts/seek-sort-library.mjs`, `scripts/ui-pass2.mjs`).
+- **Unit tests for the parts a DOM cannot exercise**: tag parsing and the
+  import-naming resolver (`scripts/test-tags.mjs`, 57 checks), the audio-session
+  state machine (`scripts/test-audio-session.mjs`, 21), seek clamping, duration
+  resolution, colour parsing, and the engine's play-retry watchdog
+  (`scripts/test-engine-retry.mjs`, 13 — the real `AudioEngine` against a stubbed
+  `expo-audio`).
+- **What the tests still cannot tell you.** jsdom has no audio device, no layout
+  engine and no gesture recogniser. The suites prove the bundle boots, that the
+  right calls reach the right objects, and that the arithmetic is right; they
+  cannot prove that sound comes out of a speaker, that a blur renders, or that a
+  swipe *feels* right. Those remain device checks. The equalizer is visual only —
+  it has no DSP behind it.
 - **`.gitignore`** (the repo had none — `node_modules/` would have been
   committed) and a working `eas.json` with development/preview/production.
 
@@ -412,7 +507,11 @@ App.tsx                 providers, splash, navigation
 components/             chrome (menus/sheets/toast/screen-off), ui kit, tab bar
 lib/
   player.tsx            player store (queue, favourites, playlists, sleep, …)
-  audioEngine.ts        expo-audio wrapper + wall-clock position
+  audioEngine.ts        expo-audio wrapper + wall-clock position + play watchdog
+  audioSession.ts       audio-session lifecycle (mode → activate, retried)
+  tags.ts               embedded metadata reader (ID3v2/v1, Vorbis, MP4)
+  metadata.ts           one naming decision for both import paths
+  filename.ts           "Artist - Title" parsing with folder context
   audio.ts             song → bundled loop mapping
   catalog.ts            demo catalog, folders, lyrics
   downloads.ts          persistent download / import files
@@ -422,6 +521,11 @@ scripts/
   generate-audio.mjs    regenerates assets/audio/loop-*.wav
   smoke-test.mjs        boot test (jsdom)
   e2e-web.mjs           interaction test (jsdom)
+  e2e-imported.mjs      imported playback, album order, corrupt-state recovery
+  ui-pass2.mjs          second-pass UI + toast behaviour
+  test-tags.mjs         tag reader + naming resolver (unit)
+  test-audio-session.mjs audio-session state machine (unit)
+  test-engine-retry.mjs engine play-retry watchdog (unit, stubbed expo-audio)
 ```
 
 ## Licence

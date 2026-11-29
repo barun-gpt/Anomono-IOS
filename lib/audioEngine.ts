@@ -77,6 +77,19 @@ export class AudioEngine {
   private lastCommandAt = 0;
   /** True while the loaded source is a real audio file (not a bundled demo loop). */
   private realFile = false;
+  /**
+   * When the current play attempt began, and how many times we have re-asked.
+   *
+   * `play()` is fire-and-forget: if the native player refuses (session still
+   * activating, a route change mid-call, an interruption that ended a few ms
+   * later), the exception is swallowed and the app happily shows "playing" while
+   * the file sits at 0s. That is the intermittent "no sound at all" symptom. The
+   * ticker below notices that a wanted, playing player is not actually advancing
+   * and re-issues the command a few times before giving up.
+   */
+  private playStartedAt = 0;
+  private playRetries = 0;
+  private lastSeenPos = 0;
   /** Last duration pushed to the UI, so a late-arriving native duration is sent once. */
   private lastReportedDur = -1;
   /** Scratch player used only to measure files that are not currently loaded. */
@@ -232,6 +245,9 @@ export class AudioEngine {
     this.wanted = true;
     this.lastCommandAt = Date.now();
     this.lastTick = Date.now();
+    this.playStartedAt = Date.now();
+    this.playRetries = 0;
+    this.lastSeenPos = this.player.currentTime ?? 0;
     try {
       this.player.play();
     } catch {}
@@ -240,6 +256,8 @@ export class AudioEngine {
   pause() {
     this.wanted = false;
     this.lastCommandAt = Date.now();
+    this.playStartedAt = 0;
+    this.playRetries = 0;
     try {
       this.player?.pause();
     } catch {}
@@ -371,6 +389,32 @@ export class AudioEngine {
     const now = Date.now();
     const dt = Math.min(0.6, Math.max(0, (now - this.lastTick) / 1000));
     this.lastTick = now;
+
+    /**
+     * Watchdog: a "playing" player that has not moved is not playing.
+     *
+     * Only real files are checked — the demo loops deliberately restart, so
+     * their position is not a reliable signal. Two seconds of silence is well
+     * past a normal start, and re-issuing `play()` is harmless when audio *is*
+     * already flowing, so a false positive costs nothing.
+     */
+    if (this.realFile && this.player && this.playStartedAt > 0) {
+      const nativeNow = this.player.currentTime ?? 0;
+      const moved = Math.abs(nativeNow - this.lastSeenPos) > 0.05;
+      this.lastSeenPos = nativeNow;
+      if (moved) {
+        this.playRetries = 0;
+        this.playStartedAt = now;
+      } else if (now - this.playStartedAt > 2000 && this.playRetries < 3) {
+        this.playRetries += 1;
+        this.playStartedAt = now;
+        try {
+          this.player.play();
+        } catch {
+          /* the next tick tries again */
+        }
+      }
+    }
     this.sinceLoad += dt;
     if (this.fadeSeconds > 0) this.applyGain();
 

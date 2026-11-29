@@ -405,6 +405,58 @@ check(
 const backToStart = (byAria(/^(Playback mode off|Shuffle on|Repeat one song|Repeat all songs)$/)?.getAttribute('aria-label') ?? '').trim();
 check('the cycle returns to off', backToStart === 'Playback mode off', backToStart);
 
+/**
+ * ------------------------------------------------------------------- toasts
+ *
+ * An in-app message has to behave like an iOS banner: it goes away on its own,
+ * a tap dismisses it, and — the part users actually complained about — a swipe
+ * up flicks it away. It also must not be a dead overlay: the old one was
+ * `pointerEvents="none"`, so it could not be dismissed at all.
+ */
+{
+  // Any action that announces itself raises one ("Playing …", "Shuffled …").
+  const row = byAria(/^Play /);
+  row?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(600);
+
+  const banner = () => window.document.querySelector('[aria-label^="Dismiss notification:"]');
+  check('an action raises a dismissible in-app banner', !!banner(), 'no "Dismiss notification" control appeared');
+
+  const label = banner()?.getAttribute('aria-label') ?? '';
+  check(
+    'the banner names what happened',
+    // Any message is fine — the point is that the text of the action is carried,
+    // not a generic "notification".
+    /^Dismiss notification: \S/.test(label) && !/^Dismiss notification: $/.test(label),
+    label || 'no label',
+  );
+
+  // Tapping must remove it (the auto-hide timer is 2.6 s, so this cannot be a
+  // coincidence — the assertion runs well before that).
+  banner()?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(400);
+  check('tapping the banner dismisses it', !banner(), 'the banner survived a tap');
+
+  // A message raised while the previous one's exit is still in flight must
+  // survive: the old exit timer must not wipe the new text.
+  const row2 = byAria(/^Play /);
+  row2?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(500);
+  const firstText = banner()?.getAttribute('aria-label');
+  // A different action, so it definitely raises a new message.
+  clickAria(/^Playback mode /);
+  await wait(300);
+  check(
+    'a message arriving right after an exit is not swallowed',
+    !!banner() && banner()?.getAttribute('aria-label') !== firstText,
+    `label: ${banner()?.getAttribute('aria-label') ?? 'none'}`,
+  );
+
+  // Then let the auto-hide timer run its course (2.6 s).
+  await wait(3200);
+  check('the banner hides itself once its time is up', !banner(), 'the banner never auto-hid');
+}
+
 check('no runtime errors', problems.length === 0, problems.slice(0, 3).join(' | '));
 
 const failed = results.filter(([, ok]) => !ok);

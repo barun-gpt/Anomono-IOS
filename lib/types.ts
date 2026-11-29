@@ -47,7 +47,10 @@ export interface Song {
   artwork: string;
   fallback: string;
   genre: string;
+  /** Release year from the file's tags; 0 when the file does not state one. */
   year: number;
+  /** Track number within its album, from tags. Used to order albums correctly. */
+  track?: number;
   origin: 'local' | 'online';
   folder?: string;
   wave?: 1 | 2;

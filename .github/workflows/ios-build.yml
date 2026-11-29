@@ -39,6 +39,9 @@ jobs:
           node scripts/test-seek.mjs
           node scripts/test-durations.mjs
           node scripts/test-colour.mjs
+          node scripts/test-tags.mjs
+          node scripts/test-audio-session.mjs
+          node scripts/test-engine-retry.mjs
           node scripts/seek-sort-library.mjs
           node scripts/ui-pass2.mjs
 

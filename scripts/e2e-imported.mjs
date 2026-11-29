@@ -34,6 +34,7 @@ const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></
 });
 const { window } = dom;
 
+{
 window.matchMedia = (query) => ({
   matches: false,
   media: query,
@@ -76,6 +77,8 @@ Object.defineProperty(window.document, 'fonts', {
     status: 'loaded',
   },
 });
+}
+
 
 /**
  * Seed persisted state as if the user had already imported three real files.
@@ -87,23 +90,63 @@ const IMPORTED = [
   { title: 'Bravo Take', artist: 'Me', uri: 'file:///docs/imports/b.wav', at: 2 },
   { title: 'Charlie Take', artist: 'Me', uri: 'file:///docs/imports/c.wav', at: 1 },
 ];
+
+/**
+ * A second fixture, in its own album, whose track numbers are the reverse of its
+ * titles. The album view used to sort by title, so this record read
+ * Three/Two/One; a file with no track number must sort after the numbered ones.
+ */
+const ALBUM = [
+  { id: 'ord-3', title: 'Lesson Three', track: 3 },
+  { id: 'ord-1', title: 'Lesson One', track: 1 },
+  { id: 'ord-9', title: 'Untagged Bonus' },
+  { id: 'ord-2', title: 'Lesson Two', track: 2 },
+];
+
+/**
+ * Corrupt records from a half-written or older persisted blob: one with no uri,
+ * one whose title is a number and whose duration is a string. These have burned
+
+ * users before — the blob is rewritten every few seconds, so a kill mid-write
+ * leaves whatever `JSON.parse` happens to yield. They must be dropped or
+ * normalised, never rendered as `undefined`/NaN.
+ */
+const CORRUPT = [
+  { id: 'broken-1', title: 'No Uri Here' },
+  { id: 'broken-2', uri: 'file:///docs/imports/x.wav', title: 42, artist: null, duration: 'oops' },
+];
 window.localStorage.setItem(
   'arco.player.v2',
   JSON.stringify({
     favourites: [],
     downloads: [],
     downloadMeta: [],
-    imported: IMPORTED.map((t, i) => ({
-      id: `imp-seed-${i}`,
-      title: t.title,
-      artist: t.artist,
-      album: 'Seeded',
-      duration: 210,
-      uri: t.uri,
-      bytes: 1024,
-      at: t.at,
-      fingerprint: `${t.uri}|1024`,
-    })),
+    imported: [
+      ...IMPORTED.map((t, i) => ({
+        id: `imp-seed-${i}`,
+        title: t.title,
+        artist: t.artist,
+        album: 'Seeded',
+        duration: 210,
+        uri: t.uri,
+        bytes: 1024,
+        at: t.at,
+        fingerprint: `${t.uri}|1024`,
+      })),
+      ...ALBUM.map((t, i) => ({
+        id: t.id,
+        title: t.title,
+        artist: 'Teacher',
+        album: 'Out of Order',
+        year: 2001,
+        track: t.track,
+        duration: 120,
+        uri: `file:///docs/imports/${i}.wav`,
+        bytes: 1024,
+        at: i + 1,
+      })),
+      ...CORRUPT,
+    ],
     userPlaylists: [],
     folders: [],
     folderScan: {},
@@ -135,6 +178,21 @@ const clickLabel = (pattern) => {
   );
   if (el) el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   return !!el;
+};
+/**
+ * Click a control by its aria-label alone, and say whether it was found.
+ *
+ * `clickLabel` matches label+text, which is right for `includes` patterns but
+ * makes `^…$` meaningless (a tab's label and its text are the same string twice).
+ * This helper keeps the anchors honest and reports failure instead of silently
+ * clicking nothing.
+ */
+const go = async (pattern, ms = 700) => {
+  const el = clickables().find((node) => pattern.test(node.getAttribute('aria-label') ?? ''));
+  if (!el) return false;
+  el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await wait(ms);
+  return true;
 };
 const findLabel = (pattern) =>
   clickables().find((node) => pattern.test(`${node.getAttribute('aria-label') ?? ''} ${node.textContent ?? ''}`));
@@ -202,7 +260,7 @@ check('selection bar offers the ⋯ actions button', !!findLabel(/More actions/i
 if (/Select all/i.test(text())) {
   clickLabel(/Select all/i);
   await wait(700);
-  check('Select all selects every visible track', /3 selected/i.test(text()), `got "${text().match(/\d+ selected/i)?.[0] ?? 'none'}"`);
+  check('Select all selects every visible track', /8 selected/i.test(text()), `got "${text().match(/\d+ selected/i)?.[0] ?? 'none'}"`);
   const more = findLabel(/More actions/i);
   more?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await wait(800);
@@ -219,6 +277,52 @@ const exit = findLabel(/Exit selection/i);
 exit?.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 await wait(700);
 check('✕ exits selection mode', !/selected/i.test(text()));
+
+/**
+ * ---------------------------------------------------------------- album order
+ *
+ * A record has to read in its own order. The album view sorted by title, which
+ * scrambles every release alphabetically; files without a track number have to
+ * land after the numbered ones rather than interleaved among them.
+ */
+{
+  // Only navigate while the seeded three are still the visible list.
+  await go(/^Library/, 900);
+  await go(/^Albums/, 1100);
+  const found = await go(/^Out of Order/, 1200);
+  check('the album view opens from the Albums list', found, 'no "Out of Order, N songs" row');
+
+  const ordered = [...window.document.querySelectorAll('[aria-label^="Play "]')]
+    .map((el) => el.getAttribute('aria-label') ?? '')
+    .filter((label) => /Lesson|Untagged/.test(label));
+
+  check(
+    'album songs follow their track numbers, not the alphabet',
+    ordered.slice(0, 3).join('|') === 'Play Lesson One|Play Lesson Two|Play Lesson Three',
+    `order: ${ordered.join(' > ') || 'no rows in the album view'}`,
+  );
+  check(
+    'a file with no track number sorts after the numbered ones',
+    ordered.length === 4 && /Untagged Bonus/.test(ordered[3]),
+    `order: ${ordered.join(' > ')}`,
+  );
+  const albumBody = text();
+  check(
+    'a corrupt stored record never renders as "undefined" or NaN',
+    !/undefined|NaN/.test(albumBody),
+    `body: ${albumBody.slice(0, 220)}`,
+  );
+  // The normalised record lives in its own album ("From Files" — it has no album
+  // tag), so it is checked in the full Tracks list rather than this one.
+  await go(/^Back/, 1000);
+  await go(/^Back/, 1000);
+  await go(/^Tracks/, 1000);
+  check(
+    'a record whose stored title was a number is normalised, not dropped',
+    /Untitled/.test(text()),
+    `Tracks body: ${text().slice(0, 240)}`,
+  );
+}
 
 check('no runtime errors', problems.length === 0);
 if (problems.length) {

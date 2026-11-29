@@ -350,7 +350,9 @@ export function SongRow({
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text
                 numberOfLines={1}
-                style={{ color: active ? theme.accent : theme.text, fontFamily: active ? font.semibold : font.medium, fontSize: 16 }}
+                // 17/13 is Apple Music's ratio: the song name carries the row and
+                // the artist/album line sits clearly beneath it.
+                style={{ color: active ? theme.accent : theme.text, fontFamily: active ? font.semibold : font.medium, fontSize: 17 }}
               >
                 {song.title}
                 {song.explicit ? <Text style={{ color: theme.textMute, fontSize: 11 }}>  E</Text> : null}
