@@ -218,6 +218,108 @@ const harness = (opts = {}) => {
   check('the final failure is marked, for the UI to surface', errors.includes('activate:final'), errors.join(','));
 }
 
+// ------------------------------------------------ a hang cannot block play
+//
+// `AVAudioSession.setActive` can simply never call back while the system is
+// mid-route-change. Waiting on that forever means the user taps play and nothing
+// ever happens; the session has a per-attempt ceiling instead.
+{
+  const calls = [];
+  const session = createAudioSession({
+    applyMode: async () => {
+      calls.push('mode');
+    },
+    // Never resolves — exactly the failure mode of a stuck setActive.
+    activate: () => new Promise(() => calls.push('activate')),
+    deactivate: async () => {},
+    retryDelayMs: 10,
+    retries: 0,
+    activationTimeoutMs: 120,
+  });
+  const started = Date.now();
+  const ok = await session.prepareForPlayback();
+  const elapsed = Date.now() - started;
+  check('a hanging activation gives up instead of blocking forever', ok === false, `ok=${ok}`);
+  check('the give-up happens near the configured ceiling', elapsed < 1500, `took ${elapsed} ms`);
+  check('a timed-out session is not reported as active', session.active === false);
+}
+
+// ----------------------- the mode is re-applied on every retry attempt
+//
+// Activating with a stale category is what leaves a session active but silent.
+// A retry that does not put the mode back is retrying a request already known
+// to be invalid.
+{
+  let modeCount = 0;
+  let activateCount = 0;
+  const session = createAudioSession({
+    applyMode: async () => {
+      modeCount += 1;
+      // Fail the first time, as a route change would.
+      if (modeCount === 1) throw new Error('route changing');
+    },
+    activate: async () => {
+      activateCount += 1;
+      if (activateCount === 1) throw new Error('!act');
+    },
+    deactivate: async () => {},
+    retryDelayMs: 5,
+    retries: 3,
+  });
+  const ok = await session.prepareForPlayback();
+  check('a failed mode is retried before the next activation', modeCount >= 2, `mode applied ${modeCount}×`);
+  check('the session recovers once the mode is applied', ok === true, `ok=${ok} activate=${activateCount}`);
+}
+
+// ------------------------------------ concurrent taps share one activation
+//
+// Several `prepareForPlayback()` calls used to queue a fresh `setActive` each.
+// A later one could land while the player was already streaming.
+{
+  let activateCount = 0;
+  const session = createAudioSession({
+    applyMode: async () => {},
+    activate: async () => {
+      activateCount += 1;
+      await new Promise((r) => setTimeout(r, 40));
+    },
+    deactivate: async () => {},
+    retryDelayMs: 5,
+  });
+  const [a, b, c] = await Promise.all([
+    session.prepareForPlayback(),
+    session.prepareForPlayback(),
+    session.prepareForPlayback(),
+  ]);
+  check('three simultaneous taps all succeed', a && b && c, `${a} ${b} ${c}`);
+  check('three simultaneous taps activate the session once', activateCount === 1, `activated ${activateCount}×`);
+}
+
+// --------------------------------- an error is surfaced at every failure stage
+//
+// Only the final stage used to be reported, so a session that failed on the way
+// to its last attempt produced silence with nothing on screen.
+{
+  const errors = [];
+  const session = createAudioSession({
+    applyMode: async () => {
+      throw new Error('mode refused');
+    },
+    activate: async () => {
+      throw new Error('!act');
+    },
+    deactivate: async () => {},
+    onError: (stage, error) => {
+      if (error) errors.push(stage);
+    },
+    retryDelayMs: 5,
+    retries: 2,
+  });
+  await session.prepareForPlayback();
+  check('the mode failure is reported, not only the activation failure', errors.some((s) => s === 'applyMode'), errors.join(','));
+  check('every activation attempt is reported', errors.filter((s) => s.startsWith('activate:')).length >= 2, errors.join(','));
+}
+
 const failed = results.filter(([, ok]) => !ok);
 if (failed.length) {
   console.error(`\n✖ ${failed.length} audio-session check(s) failed\n`);

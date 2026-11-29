@@ -141,8 +141,38 @@ export function SettingsScreen() {
           />
           <View style={{ paddingHorizontal: 4, paddingTop: 8 }}>
             <Text style={{ color: theme.text, fontFamily: font.medium, fontSize: 15 }}>Default volume</Text>
-            <HSlider value={player.settings.autoSync ? player.volume : player.volume} onChange={player.setVolume} />
+            <HSlider
+              label="Volume"
+              value={player.settings.autoSync ? player.volume : player.volume}
+              onChange={player.setVolume}
+            />
           </View>
+          {/**
+            * The escape hatch for silence.
+            *
+            * An audio session can be deactivated by something outside this app —
+            * another player taking the route, an interruption the system never
+            * closed, a Bluetooth device disappearing mid-stream — and every
+            * automatic recovery in the app runs inside the same session that is
+            * broken. Force-quitting has always fixed it; this does the same
+            * thing without losing the queue.
+            */}
+          <Press
+            onPress={() => {
+              void player.restartAudio();
+            }}
+            label="Restart audio"
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 4, paddingTop: 10, minHeight: 44 }}
+          >
+            <Ionicons name="refresh" size={16} color={theme.accent} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: theme.text, fontFamily: font.medium, fontSize: 15 }}>Restart audio</Text>
+              <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 13, marginTop: 2 }}>
+                No sound? Rebuilds the audio session without losing your queue
+              </Text>
+            </View>
+            {player.audioError ? <Ionicons name="alert-circle" size={16} color={theme.danger} /> : null}
+          </Press>
         </Section>
 
         <Section title="Library">
@@ -256,7 +286,16 @@ function GlassControl({
         <Text style={{ color: theme.text, fontFamily: font.medium, fontSize: 15 }}>{label}</Text>
         <Text style={{ color: theme.textMute, fontFamily: font.regular, fontSize: 12 }}>{detail}</Text>
       </View>
+      {/*
+        Label the slider, not just the text above it.
+
+        Without this every glass slider announced itself as "Seek" — the generic
+        default — so VoiceOver on this screen offered four identical "Seek,
+        adjustable" controls and the labels beside them were decoration. The name
+        is also what makes the control findable, by a screen reader or a test.
+      */}
       <HSlider
+        label={label === 'Active tab tint' ? 'Active tab tint' : `Glass ${label.toLowerCase()}`}
         value={(value - min) / (max - min)}
         onChange={(v) => onChange(min + v * (max - min))}
       />

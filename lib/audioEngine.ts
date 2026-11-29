@@ -43,6 +43,11 @@ interface EngineOptions {
    * remote-command callback, so this is the only way to notice.
    */
   onExternalPlayState?: (playing: boolean) => void;
+  /**
+   * Fired when a wanted player refuses to advance, which usually means the audio
+   * session was deactivated by something else. The owner re-activates it.
+   */
+  onNeedsActivation?: (reason: string) => void;
 }
 
 /** Fallback length used before the native player has reported its duration. */
@@ -205,7 +210,29 @@ export class AudioEngine {
     if (!native) return 0;
     if (!this.probePlayer) {
       try {
-        this.probePlayer = createAudioPlayer(null, { updateInterval: 250 });
+        /**
+         * `keepAudioSessionActive: true` is not a nicety here — it is the fix
+         * for "music is playing but there is no sound".
+         *
+         * expo-audio's native `pause()` handler ends with:
+         *
+         *     player.ref.pause()
+         *     if !player.keepAudioSessionActive { deactivateSession() }
+         *
+         * and `deactivateSession()` is *asynchronous*: it sleeps 100 ms, then
+         * checks whether any player is playing and, if not, deactivates the
+         * single shared `AVAudioSession`.
+         *
+         * The probe finishes with `pause()` (below) to release the file it
+         * opened. Meanwhile the user taps play, and the real player is still in
+         * its buffering window — `timeControlStatus` is `.waitingToPlay`, not
+         * `.playing` — so the probe's delayed check sees "nothing is playing"
+         * and tears the session down under a track that is already running.
+         * The UI keeps ticking, the file keeps advancing, and nothing is
+         * audible. Length measurement runs on every launch, so this could hit
+         * any track, at any time.
+         */
+        this.probePlayer = createAudioPlayer(null, { updateInterval: 250, keepAudioSessionActive: true });
       } catch {
         return 0;
       }
@@ -220,9 +247,19 @@ export class AudioEngine {
         settled = true;
         if (poll) clearInterval(poll);
         if (timer) clearTimeout(timer);
-        try {
-          probe.pause();
-        } catch {}
+        /**
+         * Only pause the probe while the track is genuinely not playing.
+         *
+         * The probe player is configured to keep the session alive (see where it
+         * is created), so a pause is harmless — but not pausing it at all while
+         * audio is running removes the failure mode entirely rather than
+         * relying on that flag continuing to exist.
+         */
+        if (!this.wanted) {
+          try {
+            probe.pause();
+          } catch {}
+        }
         resolve(Number.isFinite(seconds) && seconds > 0 ? seconds : 0);
       };
       try {
@@ -413,6 +450,15 @@ export class AudioEngine {
         } catch {
           /* the next tick tries again */
         }
+        /**
+         * A play that keeps being refused is usually not a refused command — it
+         * is a *dead session*. Re-issuing `play()` cannot fix that on its own,
+         * so after the first refused attempt the engine asks its owner to
+         * re-activate the audio session. `play()` reactivates on the native
+         * side, but only if the app still believes the session is active; the
+         * session object has no way to know it was torn down by another player.
+         */
+        if (this.playRetries >= 2) this.opts.onNeedsActivation?.('playback stalled');
       }
     }
     this.sinceLoad += dt;

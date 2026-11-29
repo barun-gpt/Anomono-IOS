@@ -38,6 +38,8 @@ export interface AudioSessionOptions {
   retryDelayMs?: number;
   /** How many times to retry activation before giving up. */
   retries?: number;
+  /** Per-attempt ceiling for an activation call, in ms. */
+  activationTimeoutMs?: number;
 }
 
 /**
@@ -48,11 +50,21 @@ export interface AudioSessionOptions {
  * session mid-stream. All commands now run one at a time, in order.
  */
 export function createAudioSession(options: AudioSessionOptions) {
-  const { applyMode, activate, deactivate, onError, retryDelayMs = 160, retries = 3 } = options;
+  const {
+    applyMode,
+    activate,
+    deactivate,
+    onError,
+    retryDelayMs = 160,
+    retries = 3,
+    activationTimeoutMs = 4000,
+  } = options;
   let queue: Promise<void> = Promise.resolve();
   let modeApplied = false;
   /** True while the session is believed active; play() re-activates if unsure. */
   let active = false;
+  /** True while an activation attempt is in flight, so callers can await it. */
+  let inFlight: Promise<boolean> | null = null;
 
   const run = <T,>(task: () => Promise<T>): Promise<T> => {
     const next = queue.then(task, task);
@@ -65,6 +77,29 @@ export function createAudioSession(options: AudioSessionOptions) {
   };
 
   const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  /**
+   * Upper bound on a single activation.
+   *
+   * `AVAudioSession.setActive` normally settles in milliseconds, but when the
+   * system is mid-route-change it can simply never call back. Playback must not
+   * be blocked behind that forever — the caller falls through and tries to play
+   * anyway (the native side activates too), so this only bounds the *waiting*.
+   */
+  const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('Audio session activation timed out')), ms);
+      promise.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      );
+    });
 
   const ensureMode = async () => {
     if (modeApplied) return;
@@ -90,7 +125,16 @@ export function createAudioSession(options: AudioSessionOptions) {
     let lastError: unknown = null;
     for (let attempt = 0; attempt <= retries; attempt += 1) {
       try {
-        await activate();
+        /**
+         * Re-assert the mode on *every* attempt, not just the first.
+         *
+         * `setActive(true)` fails with `!act` if the category/mode combination
+         * is not usable at that moment, and a route change can leave the
+         * session in exactly that state. Retrying activation without putting
+         * the mode back retried a request that was already known to be invalid.
+         */
+        if (!modeApplied) await ensureMode().catch(() => undefined);
+        await withTimeout(activate(), activationTimeoutMs);
         active = true;
         return true;
       } catch (error) {
@@ -105,26 +149,45 @@ export function createAudioSession(options: AudioSessionOptions) {
   };
 
   return {
-    /** Apply mode once, then activate. Safe to call before every play. */
+    /**
+     * Apply mode once, then activate. Safe to call before every play.
+     *
+     * Concurrent callers share one activation rather than queueing several:
+     * tapping play repeatedly used to start a fresh `setActive` per tap, and a
+     * later one could run while the player was already streaming.
+     */
     prepareForPlayback(): Promise<boolean> {
-      return run(async () => {
+      if (inFlight) return inFlight;
+      const task = run(async () => {
         // The mode must be applied first: activating with the wrong mode gives a
         // session that is active but silent through the iPhone's mute switch.
         await ensureMode().catch(() => undefined);
         if (active) return true;
         return activateWithRetry();
       });
+      inFlight = task;
+      const clear = () => {
+        if (inFlight === task) inFlight = null;
+      };
+      task.then(clear, clear);
+      return task;
     },
 
     /** Re-apply everything after an interruption or a route change. */
     recover(reason: string): Promise<boolean> {
-      return run(async () => {
+      const task = run(async () => {
         onError?.(`recover:${reason}`, null);
         modeApplied = false;
         active = false;
         await ensureMode().catch(() => undefined);
         return activateWithRetry();
       });
+      inFlight = task;
+      const clear = () => {
+        if (inFlight === task) inFlight = null;
+      };
+      task.then(clear, clear);
+      return task;
     },
 
     /** Re-apply the mode without forcing a new activation (cheap, idempotent). */
